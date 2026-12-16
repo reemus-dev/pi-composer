@@ -2,6 +2,8 @@
 
 A custom input editor for Pi, loaded as an extension from `src/index.ts`.
 
+## Development
+
 - Set up with `mise install`, then `mise run install`. `.mise.toml` lists every
   command.
 - Run `mise run fix`, then `mise run check` after changes.
