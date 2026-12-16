@@ -1,0 +1,35 @@
+# Hooks that format, lint and typecheck the files a coding agent edits, run by
+# filehooks in the agent's harness. Only formatters, linters and typecheckers:
+# nothing here may start Pi or the demo.
+# filehooks.sh runs each check from the repository root.
+# [UNTIL] filehooks is published: link its repository here.
+
+continuation:
+  turn_end:
+    failed: true
+    changed: false
+    clean: false
+  agent_before_settle:
+    failed: true
+    changed: false
+    clean: false
+
+hooks:
+  - name: oxlint
+    events: ["turn_end"]
+    include: ["**/*.ts"]
+    skip_if_cmd: .agents/filehooks.sh skip-node {{cwd}} {{files}}
+    cmd: .agents/filehooks.sh oxlint {{cwd}} {{files}}
+
+  # After oxlint, so the files end formatted whatever --fix produced.
+  - name: oxfmt
+    events: ["turn_end"]
+    include: ["**/*.{ts,json,jsonc,md,yaml,yml,toml}"]
+    skip_if_cmd: .agents/filehooks.sh skip-node {{cwd}} {{files}}
+    cmd: .agents/filehooks.sh oxfmt {{cwd}} {{files}}
+
+  - name: tsc
+    events: ["agent_before_settle"]
+    include: ["**/*.ts", "**/tsconfig*.json"]
+    skip_if_cmd: .agents/filehooks.sh skip-node {{cwd}} {{files}}
+    cmd: .agents/filehooks.sh tsc {{cwd}} {{files}}

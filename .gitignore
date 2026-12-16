@@ -1,0 +1,68 @@
+# ── Project ──────
+
+# Maintainer notes
+/TODO.md
+
+# Secrets
+.env
+.env.*
+!.env.example
+.auth.json
+
+# npm pack output
+*.tgz
+
+# ── Node ──────
+
+node_modules/
+*.log
+
+# ── mise ──────
+
+.mise.local.toml
+.mise.*.local.toml
+mise.local.lock
+mise.*.local.lock
+
+# ── Agents ──────
+
+*.local.md
+
+# Claude Code
+.claude/*.local.json
+.claude/worktrees/
+.mcp.json
+
+# Other agents and tools
+.agents/*
+!.agents/context/
+!.agents/filehooks.*
+!.agents/skills/
+.air/
+.codex/
+.pi/
+.playwright-cli/
+
+# ── Editors ──────
+
+.idea/
+.vscode/
+*.code-workspace
+
+# ── OS ──────
+
+# macOS
+.DS_Store
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+[Dd]esktop.ini
+*.lnk
+
+# Linux
+*~
+.directory
+.fuse_hidden*
+.nfs*

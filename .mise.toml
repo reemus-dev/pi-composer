@@ -1,0 +1,47 @@
+[tools]
+# Listed before node so it takes precedence over the npm 11 that Node bundles.
+"aqua:npm/cli" = "12.2.3"
+node = "26.13.1"
+
+# ── Setup ───────────────────────────────────────────────────────────────────
+
+[tasks.install]
+description = "Install the locked dependencies into node_modules"
+run = "npm ci"
+
+[tasks.demo]
+description = "Run Pi offline in a temporary home with only this extension"
+raw = true
+run = "node scripts/demo.ts"
+
+# ── Checks ──────────────────────────────────────────────────────────────────
+
+[tasks.check]
+description = "Check types, lint and formatting without modifying files"
+depends = ["typecheck", "lint:check", "format:check"]
+
+[tasks.typecheck]
+description = "Typecheck the extension and the demo"
+run = "node_modules/.bin/tsc"
+
+[tasks."lint:check"]
+description = "Lint without modifying files"
+run = "node_modules/.bin/oxlint"
+
+[tasks."format:check"]
+description = "Check formatting of repository files without modifying them"
+run = "node_modules/.bin/oxfmt --check"
+
+# ── Fixes ───────────────────────────────────────────────────────────────────
+
+[tasks.fix]
+description = "Lint, then format"
+run = [{ task = "lint" }, { task = "format" }]
+
+[tasks.lint]
+description = "Apply oxlint's safe fixes and report the rest"
+run = "node_modules/.bin/oxlint --fix"
+
+[tasks.format]
+description = "Format repository files"
+run = "node_modules/.bin/oxfmt"
