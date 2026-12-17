@@ -13,7 +13,7 @@ const {
 } = parseArgs({options: {light: {type: "boolean"}}});
 
 const project = resolve(import.meta.dirname, "..");
-const home = realpathSync(mkdtempSync(join(tmpdir(), "pi-input-editor-")));
+const home = realpathSync(mkdtempSync(join(tmpdir(), "pi-composer-")));
 const agent = join(home, "agent");
 mkdirSync(agent);
 writeFileSync(
