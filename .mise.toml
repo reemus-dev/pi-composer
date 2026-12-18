@@ -17,8 +17,16 @@ run = "node scripts/demo.ts"
 # ── Checks ──────────────────────────────────────────────────────────────────
 
 [tasks.check]
-description = "Check types, lint and formatting without modifying files"
-depends = ["typecheck", "lint:check", "format:check"]
+description = "Check types, tests, lint and formatting"
+depends = ["test", "lint:check", "format:check"]
+
+[tasks.test]
+description = "Typecheck and run the regression suite"
+run = """
+rm -f node_modules/.cache/pi-composer/test/*.test.js
+node_modules/.bin/tsc --noEmit false --rootDir . --outDir node_modules/.cache/pi-composer
+cd node_modules/.cache/pi-composer && node --test test/*.test.js
+"""
 
 [tasks.typecheck]
 description = "Typecheck the extension and the demo"

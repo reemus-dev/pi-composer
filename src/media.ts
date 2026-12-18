@@ -92,7 +92,8 @@ async function capture(
       draft.push({type: "image", data, mimeType, path});
       at = end;
     } catch (cause) {
-      if (!IMAGE_NAME.test(path)) continue;
+      // An unresolved dotted token may be a command (e.g. python3.12).
+      if (!IMAGE_NAME.test(path)) return;
       throw new Error(
         `Cannot attach ${path}. Check that it is a readable, supported image and paste again.`,
         {cause},

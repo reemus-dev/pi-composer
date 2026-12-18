@@ -393,8 +393,11 @@ export class Picker {
     for (const block of images) {
       // Never emit a graphics placement whose upper rows are outside the panel.
       if (at >= top && at + block.length <= top + height) rows.push(...block);
-      else if (at < top + height && at + block.length > top)
-        rows.push(...block.map(() => "").slice(Math.max(0, top - at)));
+      else if (at < top + height && at + block.length > top) {
+        const visible =
+          Math.min(at + block.length, top + height) - Math.max(at, top);
+        for (let i = 0; i < visible; i++) rows.push("");
+      }
       at += block.length;
     }
     return rows;

@@ -1,4 +1,8 @@
-import type {ExtensionAPI} from "@earendil-works/pi-coding-agent";
+import {
+  type ExtensionAPI,
+  type ExtensionContext,
+  parseSkillBlock,
+} from "@earendil-works/pi-coding-agent";
 import {Composer} from "./editor.js";
 import {visiblePrompt} from "./message.js";
 
@@ -6,12 +10,32 @@ export default function composer(pi: ExtensionAPI) {
   let editor: Composer | undefined;
   let target: string | undefined;
 
-  pi.registerMarkdownTransformer(visiblePrompt, {messageTypes: ["user"]});
+  // Live Markdown has no entry ID. Remember only text backed by image blocks.
+  const live = new Set<string>();
+  let context: ExtensionContext | undefined;
+  pi.registerMarkdownTransformer(
+    (text, {messageId}) => {
+      if (!messageId)
+        return visiblePrompt(text, live.has(text), context?.ui.theme);
+      const entry = context?.sessionManager.getEntry(messageId);
+      const content =
+        entry?.type === "message" && entry.message.role === "user"
+          ? entry.message.content
+          : undefined;
+      return visiblePrompt(
+        text,
+        Array.isArray(content) && content.some((p) => p.type === "image"),
+        context?.ui.theme,
+      );
+    },
+    {messageTypes: ["user"]},
+  );
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
+    context = ctx;
     ctx.ui.setEditorComponent((tui, theme, keys) => {
       editor?.close();
-      editor = new Composer(tui, theme, keys, ctx);
+      editor = new Composer(tui, theme, keys, ctx, () => pi.getCommands());
       return editor;
     });
   });
@@ -19,6 +43,8 @@ export default function composer(pi: ExtensionAPI) {
     editor?.close();
     editor = undefined;
     target = undefined;
+    live.clear();
+    context = undefined;
   });
 
   pi.on("input", (event, ctx) => {
@@ -47,6 +73,7 @@ export default function composer(pi: ExtensionAPI) {
       typeof content === "string"
         ? 0
         : content.filter((p) => p.type === "image").length;
+    if (count) live.add(parseSkillBlock(text)?.userMessage ?? text);
     if (editor.recorded(text, count)) {
       ctx.ui.notify(
         "Pi omitted an image. Check the attachments before continuing.",

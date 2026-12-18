@@ -2,7 +2,13 @@
 
 The [editor design](design.md) describes the intended behavior. This guide
 records the architecture and the Pi constraints behind it. Source references are
-relative to `node_modules/@earendil-works/`. Recheck them when upgrading Pi.
+relative to `node_modules/@earendil-works/`.
+
+**When upgrading Pi:** Run `mise run check`, then review cases 3–5 in
+[the editor design](design.md#review-cases--what-to-try-and-what-to-check).
+Check the synchronous queue read/write pair, image omission and resize notes,
+and session directory names and JSONL entries. Types alone won't catch changes
+to these contracts.
 
 ## Editor architecture
 
@@ -60,6 +66,12 @@ Presentable and fullscreen navigation defer to the menu. See
   too late to preserve a draft on preparation failure. See
   `pi-tui/dist/components/editor.js:1121–1134` and
   `pi-coding-agent/dist/modes/interactive/interactive-mode.js:3894–3923`.
+- **Slash commands:** Pi dispatches extension commands before `input`, then
+  expands skills and prompt templates after it. Skills keep their argument.
+  Templates split arguments on whitespace and can omit or reorder them. For
+  image prompts, substitute one whole-message slot before generating the path
+  list. See `pi-coding-agent/dist/core/agent-session.js:1748–1756,1792–1807` and
+  `pi-coding-agent/dist/core/prompt-templates.js`.
 - **External editor:** Pi passes expanded text out and writes back a string.
   Preserve image identity for this edit separately from the visible numbers. See
   `pi-coding-agent/dist/modes/interactive/interactive-mode.js:4010–4030`.
@@ -161,7 +173,10 @@ and
   `pi-coding-agent/dist/core/session-manager.js:1103–1112,1143–1149`.
 - **Search:** Don't use `SessionManager.open()` for read-only search. It can
   initialize empty files or rewrite older formats. Directory-based listing is
-  not checkout-wide search. See
+  not checkout-wide search. A session can receive new messages long after its
+  creation. Scan before choosing the newest project prompt. Reuse unchanged
+  sessions in memory and read saved image bytes only for the selected result
+  after discovery. See
   `pi-coding-agent/dist/core/session-manager.js:687–705,739–745,1367–1386,1495–1536`.
 - **Picker:** Render History in the editor. A centered overlay floats over the
   transcript, and closing a non-overlay `ui.custom` restores expanded text with

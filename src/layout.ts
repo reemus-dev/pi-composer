@@ -14,7 +14,6 @@ type Stop = {
   column: number;
   text: string;
   chip?: Chip["type"];
-  gap?: boolean;
 };
 
 // Draft labels are ASCII. Keep the number and, in particular, missing status.
@@ -28,13 +27,17 @@ function fitLabel(label: string, chip: Chip, number: number, width: number) {
   return `${prefix}${number}`.slice(0, width);
 }
 
-function paint(stop: Stop, active: boolean, theme: Theme) {
+function paint(stop: Stop, active: boolean, selected: boolean, theme: Theme) {
   if (!stop.chip)
     return active ? renderFakeCursor(stop.text || " ") : stop.text;
   const color = stop.chip === "missing" ? "error" : "accent";
-  const chip = theme.bg("selectedBg", theme.fg(color, theme.bold(stop.text)));
+  const text =
+    active && !selected
+      ? renderFakeCursor(stop.text.slice(0, 1)) + stop.text.slice(1)
+      : stop.text;
+  const chip = theme.bg("selectedBg", theme.fg(color, theme.bold(text)));
   // Keep the whole chip selected even when Pi hides the fake cursor for hardware cursors.
-  return active ? theme.inverse(chip) : chip;
+  return active && selected ? theme.inverse(chip) : chip;
 }
 
 export class Layout {
@@ -69,12 +72,9 @@ export class Layout {
     ) => {
       const boundary = chip !== undefined || /^\s/u.test(text);
       if (column + cells > limit && !boundary && wordStart > 0) wrap(wordStart);
-      // Adjacent chips share a single insertion point, not a space in the draft.
-      const adjacent = Boolean(chip && row.at(-1)?.chip);
-      if (column + cells + Number(adjacent) > limit) wrap();
-      const gap = adjacent && column > 0;
-      row.push({offset, column, text, chip, gap});
-      column += cells + Number(gap);
+      if (column + cells > limit) wrap();
+      row.push({offset, column, text, chip});
+      column += cells;
       if (boundary) wordStart = row.length;
     };
 
@@ -122,6 +122,7 @@ export class Layout {
 
   render(
     cursor: number,
+    selected: boolean,
     focused: boolean,
     theme: Theme,
     firstRow: number,
@@ -133,8 +134,7 @@ export class Layout {
       for (const stop of line) {
         const active = stop.offset === cursor;
         if (active && focused) result += CURSOR_MARKER;
-        if (stop.gap) result += active ? renderFakeCursor(" ") : " ";
-        result += paint(stop, active && !stop.gap, theme);
+        result += paint(stop, active, selected, theme);
       }
       return result;
     });

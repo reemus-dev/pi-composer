@@ -23,6 +23,10 @@ export function append(current: Draft, extra: Draft) {
   return current.length > 0 ? join(current, ["\n\n"], extra) : extra;
 }
 
+function isImage(part: Draft[number] | undefined) {
+  return typeof part !== "string" && part?.type === "image";
+}
+
 function wordBoundary(text: string, backwards: boolean) {
   const spans = words.segment(text);
   let at = backwards ? text.length : 0;
@@ -93,14 +97,16 @@ export class Editing {
   }
 
   toggleStash() {
-    const {draft, cursor, stash} = this.current;
+    const {draft, cursor, stash, selected} = this.current;
     if (!stash && draft.length === 0) return;
     this.save(this.current);
     if (stash) {
       this.current =
-        draft.length > 0 ? {draft: append(draft, stash.draft), cursor} : stash;
+        draft.length > 0
+          ? {draft: append(draft, stash.draft), cursor, selected}
+          : stash;
     } else {
-      this.current = {draft: [], cursor: 0, stash: {draft, cursor}};
+      this.current = {draft: [], cursor: 0, stash: {draft, cursor, selected}};
     }
     this.last = undefined;
     this.dismiss();
@@ -114,7 +120,9 @@ export class Editing {
   }
 
   move(cursor: number) {
-    this.current = {...this.current, cursor};
+    const part = slice(this.current.draft, cursor, cursor + 1)[0];
+    const selected = part !== undefined && typeof part !== "string";
+    this.current = {...this.current, cursor, selected};
     this.last = undefined;
     this.dismiss();
   }
@@ -165,6 +173,10 @@ export class Editing {
 
   erase(kind: Movement, backwards: boolean) {
     const {draft, cursor} = this.current;
+    if (kind === "char" && this.current.selected) {
+      this.apply(replace(draft, cursor, cursor + 1, []));
+      return;
+    }
     let target = this.boundary(kind, backwards);
     if (target === cursor && kind === "line")
       target = this.boundary("char", backwards);
@@ -213,7 +225,14 @@ export class Editing {
     const {draft, cursor} = this.current;
     if (images) {
       if (text) this.insert([text]);
-      this.apply(replace(draft, cursor, cursor, images));
+      const left = slice(draft, 0, cursor);
+      const right = slice(draft, cursor);
+      const before = isImage(left.at(-1)) && isImage(images[0]) ? [" "] : [];
+      const after = isImage(right[0]) && isImage(images.at(-1)) ? [" "] : [];
+      this.apply({
+        draft: join(left, before, images, after, right),
+        cursor: cursor + before.length + size(images),
+      });
     } else if (this.repeat === text) {
       this.apply(replace(draft, cursor - 1, cursor, [text]));
     } else if (text.length > 1000 || text.split("\n").length > 10) {

@@ -1,6 +1,6 @@
 import type {KeybindingsManager} from "@earendil-works/pi-coding-agent";
 import {decodePrintableKey, matchesKey} from "@earendil-works/pi-tui";
-import {slice} from "./draft.js";
+import {replace, slice} from "./draft.js";
 import type {Editing} from "./editing.js";
 import {clean} from "./transfer.js";
 
@@ -100,7 +100,7 @@ export function enter(
       (matchesKey(data, "enter") &&
         keys.getKeys("tui.input.submit").includes("shift+enter")))
   ) {
-    editing.erase("char", true);
+    editing.apply(replace(draft, cursor - 1, cursor, []));
     return newline ? "submit" : "newline";
   }
   return newline ? "newline" : "submit";

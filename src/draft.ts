@@ -10,7 +10,12 @@ export type Chip =
   | {readonly type: "paste"; readonly text: string};
 export type Part = string | Chip;
 export type Draft = readonly Part[];
-export type Snapshot = {readonly draft: Draft; readonly cursor: number};
+export type Snapshot = {
+  readonly draft: Draft;
+  readonly cursor: number;
+  // Moving onto a chip selects it. Typing before it leaves an insertion point.
+  readonly selected?: boolean;
+};
 
 // Offsets count UTF-16 units in text and one position per chip. A chip's
 // changing display width never moves a cursor or changes the object it edits.

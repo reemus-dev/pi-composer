@@ -87,10 +87,15 @@ must not trigger Undo clear.
 
 Use **bold text on a subtle fill** for the whole chip, including its brackets.
 Use theme colors. Add no padding or decorative characters. Leave lookalikes that
-the user typed or pasted in ordinary text. When the cursor lands on a chip, swap
-foreground and background across the whole label to mark it as one unit. Between
-adjacent chips, draw the cursor in a one-cell gap instead. The gap is clickable
-but adds no space to the message.
+the user typed or pasted in ordinary text. Clicking or moving onto a chip
+selects it. Invert the whole label. Backspace and Delete both remove the
+selected chip. Typing inserts before it and leaves an ordinary caret, so
+Backspace removes what you just typed.
+
+When a pasted image would touch another image, insert a real space between them.
+Keep existing whitespace. You can click the space, type, add a line break or
+delete it. If you delete it, the chips touch. Copy and send exactly the spacing
+in the draft.
 
 ### Long pastes
 
@@ -200,9 +205,17 @@ An agent may have the path but no access to the parent conversation.
   private temporary file on submission. Let the OS clean it up. Recall must
   still work after the file disappears.
 
+**Skills and templates:** Allow images with `/skill:name` and file-based prompt
+templates that have one `$@` or `$ARGUMENTS` slot and don't invoke another
+prompt. Insert the draft as one argument, preserving its spacing. Keep the draft
+and explain the restriction for other templates, shell commands and extension
+commands.
+
 Generate the numbered list of paths once per submission. Keep it and Pi's
-coordinate mapping note in the saved message and model context. Hide both in the
-rendered conversation and the editable draft. Preserve warnings.
+coordinate mapping note in the saved message and model context. In the
+conversation, hide the path list and show Pi's full resize note in the theme's
+muted color. Leave warnings at normal contrast. Keep generated notes and paths
+out of the editable draft.
 
 **If preparation fails**, explain why and keep the draft. **If Pi later omits an
 image**, report the omission.
@@ -243,7 +256,9 @@ notes. Never use a preview or a matching caption as proof of image identity.
 
 - **Queue:** Preserve Pi's native queue retrieval and interruption behavior.
   Restore each message Pi returns with its original attachments. Leave delivery
-  decisions to Pi.
+  decisions to Pi. If an extension rewrites the text but leaves the generated
+  path list, mark the unresolved attachments as missing. Don't try to reverse
+  arbitrary extension transformations.
 - **Session and project history:** Editing a result ends cycling. Moving past
   the newest entry restores the original draft, including the cursor, collapsed
   pastes and images.
@@ -385,6 +400,8 @@ reopened, at 54, 80 and 130+ columns in light and dark themes.
   delete it and undo. Paste a log mentioning the same files.
 - **Check:** The cursor and preview stay on the second chip across resize. Undo
   restores the deleted image. The log stays literal and adds no attachments.
+- **Edit the separator:** Paste two screenshots in succession. Delete the space,
+  insert text and a newline, then undo. Check the submitted text and cursor.
 - **Compare:** Type `[Image 1]` next to the real chip. Only the attachment gets
   chip styling and a preview. Switch between portrait and landscape images, then
   try without graphics. The caption and edited line stay in place. The attached

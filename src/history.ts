@@ -121,30 +121,41 @@ function deferred(
   };
 }
 
-async function* lines(path: string, signal: AbortSignal) {
+type Header = {id: string; cwd: string};
+type Saved = {stamp: string; header: Header; batches?: Prompt[][]};
+type SessionFile = {
+  path: string;
+  stamp: string;
+  prefix?: Buffer;
+  size: number;
+  cached?: Saved;
+};
+
+async function* chunks({path, prefix, size}: SessionFile, signal: AbortSignal) {
+  if (prefix) yield prefix;
+  const start = prefix?.length ?? 0;
+  if (start < size)
+    yield* createReadStream(path, {signal, start, highWaterMark: 512 * 1024});
+}
+
+async function* lines(file: SessionFile, signal: AbortSignal) {
   const parts: Buffer[] = [];
-  try {
-    for await (const chunk of createReadStream(path, {signal})) {
-      if (!Buffer.isBuffer(chunk)) continue;
-      let start = 0;
-      for (
-        let end = chunk.indexOf(10);
-        end !== -1;
-        end = chunk.indexOf(10, start)
-      ) {
-        const tail = chunk.subarray(start, end);
-        yield parts.length === 0 ? tail : Buffer.concat([...parts, tail]);
-        parts.length = 0;
-        start = end + 1;
-      }
-      if (start < chunk.length) parts.push(chunk.subarray(start));
+  for await (const chunk of chunks(file, signal)) {
+    if (!Buffer.isBuffer(chunk)) continue;
+    let start = 0;
+    for (
+      let end = chunk.indexOf(10);
+      end !== -1;
+      end = chunk.indexOf(10, start)
+    ) {
+      const tail = chunk.subarray(start, end);
+      yield parts.length === 0 ? tail : Buffer.concat([...parts, tail]);
+      parts.length = 0;
+      start = end + 1;
     }
-    if (parts.length > 0) yield Buffer.concat(parts);
-  } catch (error) {
-    // A session can disappear or become unreadable during discovery.
-    if (!signal.aborted && !(object(error) && typeof error.code === "string"))
-      throw error;
+    if (start < chunk.length) parts.push(chunk.subarray(start));
   }
+  if (parts.length > 0) yield Buffer.concat(parts);
 }
 
 async function checkout(cwd: string) {
@@ -156,28 +167,111 @@ async function checkout(cwd: string) {
   }
 }
 
-async function savedSession(
-  header: unknown,
-  current: string,
-  projects: Map<string, string>,
-  scope: string | undefined,
-): Promise<Session | undefined> {
+async function* readSession(
+  file: SessionFile,
+  signal: AbortSignal,
+  identify: (header: Header) => Promise<Session | undefined>,
+  next: Map<string, Saved> | undefined,
+) {
+  const {path, stamp, cached} = file;
+  // Checkout membership can change independently of the session file.
+  if (cached) {
+    next?.set(path, cached);
+    if (!(await identify(cached.header))) return;
+    if (cached.batches) {
+      yield* cached.batches;
+      return;
+    }
+  }
+  const batches: Prompt[][] = [];
+  let session: Session | undefined;
+  let offset = 0;
+  const batch: Prompt[] = [];
+  for await (const line of lines(file, signal)) {
+    if (signal.aborted) return;
+    const start = offset;
+    offset += line.length + 1;
+    if (!session) {
+      const header = sessionHeader(parse(line));
+      if (!header) return;
+      session = await identify(header);
+      next?.set(path, {stamp, header, batches: session ? batches : undefined});
+      if (!session) return;
+      continue;
+    }
+    if (!line.includes('"user"')) continue;
+    const message = user(parse(line));
+    if (!message) continue;
+    const load =
+      message.images === 0
+        ? ready(message.draft)
+        : deferred(path, start, line.length, hash("sha256", line));
+    batch.push(prompt(session, message.id ?? `@${start}`, message, load));
+    if (batch.length === 50) {
+      const full = batch.splice(0).toReversed();
+      batches.push(full);
+      yield full;
+    }
+  }
+  if (batch.length > 0) {
+    const last = batch.toReversed();
+    batches.push(last);
+    yield last;
+  }
+}
+
+function sessionHeader(header: unknown): Header | undefined {
   if (
     !object(header) ||
     header.type !== "session" ||
     typeof header.id !== "string" ||
-    header.id === current ||
     typeof header.cwd !== "string" ||
     !isAbsolute(header.cwd)
   )
     return;
+  return {id: header.id, cwd: header.cwd};
+}
+
+async function savedSession(
+  header: Header,
+  current: string,
+  projects: Map<string, string>,
+  scope: string | undefined,
+): Promise<Session | undefined> {
+  if (header.id === current) return;
   const project = projects.get(header.cwd) ?? (await checkout(header.cwd));
   projects.set(header.cwd, project);
   if (scope !== undefined && project !== scope) return;
   return {id: header.id, project: basename(project)};
 }
 
-async function* files(dir: string, signal: AbortSignal) {
+async function sessionFile(
+  path: string,
+  saved: Map<string, Saved> | undefined,
+): Promise<SessionFile | undefined> {
+  const info = await stat(path, {bigint: true});
+  if (!info.isFile()) return;
+  const stamp = `${info.ino}:${info.size}:${info.ctimeNs}:${info.mtimeNs}`;
+  const cached = saved?.get(path);
+  const size = Number(info.size);
+  if (cached?.stamp === stamp) return {path, stamp, size, cached};
+  // Read enough for the header in parallel. Don't stream other projects.
+  const file = await open(path, "r");
+  try {
+    const {buffer, bytesRead} = await file.read(
+      Buffer.alloc(Math.min(size, 16 * 1024)),
+    );
+    return {path, stamp, size, prefix: buffer.subarray(0, bytesRead)};
+  } finally {
+    await file.close();
+  }
+}
+
+async function* files(
+  dir: string,
+  signal: AbortSignal,
+  saved: Map<string, Saved> | undefined,
+) {
   const root = dir || join(getAgentDir(), "sessions");
   const dirs = [root];
   if (!dir || /^--.*--$/u.test(basename(dir))) {
@@ -193,16 +287,27 @@ async function* files(dir: string, signal: AbortSignal) {
   for (const folder of dirs) {
     if (signal.aborted) return;
     const names = await readdir(folder, {withFileTypes: true}).catch(() => []);
-    for (const entry of names.toReversed()) {
+    const paths = names
+      .toReversed()
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"));
+    for (let i = 0; i < paths.length; i += 32) {
       if (signal.aborted) return;
-      if (entry.isFile() && entry.name.endsWith(".jsonl"))
-        yield join(folder, entry.name);
+      const group = paths
+        .slice(i, i + 32)
+        .map((entry) =>
+          sessionFile(join(folder, entry.name), saved).catch(() => {}),
+        );
+      for (const file of await Promise.all(group)) {
+        if (signal.aborted) return;
+        if (file) yield file;
+      }
     }
   }
 }
 
 export class History {
   private readonly ctx: ExtensionContext;
+  private saved = new Map<string, Saved>();
 
   constructor(ctx: ExtensionContext) {
     this.ctx = ctx;
@@ -244,37 +349,31 @@ export class History {
     if (signal.aborted) return;
 
     const projects = new Map([[this.ctx.cwd, root]]);
-    for await (const path of files(manager.getSessionDir(), signal)) {
-      if (path === manager.getSessionFile()) continue;
-      let session: Session | undefined;
-      let offset = 0;
-      const batch: Prompt[] = [];
-      for await (const line of lines(path, signal)) {
-        if (signal.aborted) return;
-        const start = offset;
-        offset += line.length + 1;
-        if (!session) {
-          session = await savedSession(
-            parse(line),
-            manager.getSessionId(),
-            projects,
-            all ? undefined : root,
-          );
-          if (!session) break;
-          continue;
+    const next = all ? undefined : new Map<string, Saved>();
+    const sessionFor = (header: Header) =>
+      savedSession(
+        header,
+        manager.getSessionId(),
+        projects,
+        all ? undefined : root,
+      );
+    for await (const file of files(
+      manager.getSessionDir(),
+      signal,
+      all ? undefined : this.saved,
+    )) {
+      if (file.path === manager.getSessionFile()) continue;
+      try {
+        for await (const batch of readSession(file, signal, sessionFor, next)) {
+          if (signal.aborted) return;
+          yield batch;
         }
-        if (!line.includes('"user"')) continue;
-        const message = user(parse(line));
-        if (!message) continue;
-        const load =
-          message.images === 0
-            ? ready(message.draft)
-            : deferred(path, start, line.length, hash("sha256", line));
-        batch.push(prompt(session, message.id ?? `@${start}`, message, load));
-        if (batch.length === 50) yield batch.splice(0).toReversed();
+      } catch (error) {
+        next?.delete(file.path);
+        // A session can disappear or become unreadable during discovery.
+        if (!(object(error) && typeof error.code === "string")) throw error;
       }
-      if (signal.aborted) return;
-      if (batch.length > 0) yield batch.toReversed();
     }
+    if (next && !signal.aborted) this.saved = next;
   }
 }

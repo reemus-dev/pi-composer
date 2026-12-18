@@ -1,5 +1,6 @@
 import {
   CustomEditor,
+  type ExtensionAPI,
   type ExtensionContext,
   type KeybindingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -40,7 +41,7 @@ export class Composer extends CustomEditor {
   private hintTimer?: ReturnType<typeof setTimeout>;
   private readonly menu: Completion;
   private readonly prompts: History;
-  readonly submissions = new Submissions();
+  readonly submissions: Submissions;
   private cycle?: Cycling;
   private picker?: Picker;
   private frame?: Frame;
@@ -64,9 +65,11 @@ export class Composer extends CustomEditor {
     theme: EditorTheme,
     keys: KeybindingsManager,
     ctx: ExtensionContext,
+    commands: ExtensionAPI["getCommands"],
   ) {
     super(tui, theme, keys, {paddingX: 0, embedWorkingStatus: true});
     this.ctx = ctx;
+    this.submissions = new Submissions(commands);
     this.keys = keys;
     this.prompts = new History(ctx);
     this.menu = new Completion({
@@ -234,7 +237,8 @@ export class Composer extends CustomEditor {
     const theme = this.ctx.ui.theme;
     if (this.alert)
       return [theme.fg("error", truncateToWidth(this.alert, width))];
-    const {draft, cursor} = this.editing.current;
+    const {draft, cursor, selected} = this.editing.current;
+    if (!selected) return [];
     const active = numbered(draft).find((part) => part.start === cursor);
     if (
       !active ||
@@ -278,6 +282,7 @@ export class Composer extends CustomEditor {
       ),
       ...layout.render(
         this.picker ? -1 : cursor,
+        !!this.editing.current.selected,
         this.focused,
         this.ctx.ui.theme,
         this.first,
@@ -412,7 +417,12 @@ export class Composer extends CustomEditor {
     // Pi's callback does not report a failed preflight (e.g. no model).
     // Keep the last unrecorded submission reachable via session history.
     const snapshot = this.editing.current;
-    if (!text.startsWith("!") && !/^\/[\w:-]+(?:\s|$)/u.test(text)) {
+    if (
+      snapshot.draft.some(
+        (part) => typeof part !== "string" && part.type === "image",
+      ) ||
+      (!text.startsWith("!") && !/^\/[\w:-]+(?:\s|$)/u.test(text))
+    ) {
       this.retry = {snapshot, text: plain(snapshot.draft, true).trim()};
     }
     this.change(() => this.editing.reset());
@@ -444,10 +454,6 @@ export class Composer extends CustomEditor {
       draft.every((part) => typeof part === "string" || part.type !== "image")
     ) {
       this.send(text, follow);
-      return;
-    }
-    if (text.startsWith("!") || /^\/[\w:-]+(?:\s|$)/u.test(text)) {
-      this.report("Send images in a message, not a shell or slash command.");
       return;
     }
     this.serialize(async () => {
@@ -535,9 +541,16 @@ export class Composer extends CustomEditor {
     this.external = undefined;
     this.alert = "";
     if (this.collect(data)) return;
-    this.editing.dismiss();
-    if (this.onExtensionShortcut?.(data)) return;
+    if (this.onExtensionShortcut?.(data)) {
+      this.editing.dismiss();
+      return;
+    }
     const menu = this.menu.handleInput(data);
+    if (menu === "none" && pasteKey(data, this.keys)) {
+      this.paste();
+      return;
+    }
+    this.editing.dismiss();
     if (menu === "handled") return;
     const follow = this.keys.matches(data, "app.message.followUp");
     if (menu === "submit" || follow) {
@@ -572,10 +585,6 @@ export class Composer extends CustomEditor {
   }
 
   private appKey(data: string) {
-    if (pasteKey(data, this.keys)) {
-      this.paste();
-      return true;
-    }
     if (this.keys.matches(data, "app.interrupt")) {
       const interrupt =
         this.onEscape ?? this.actionHandlers.get("app.interrupt");
