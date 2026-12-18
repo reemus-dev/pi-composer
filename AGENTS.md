@@ -44,6 +44,11 @@ A custom input editor for Pi, loaded as an extension from `src/index.ts`.
 changing or reviewing editor behavior, layout or integration with Pi,
 Presentable or Rex. It includes review cases.
 
+Before changing editor state, submission, queue recovery or recall, read the
+[Pi integration notes](.agents/context/pi.md) for API limits and offline
+findings. For visual and implementation examples, see the
+[extension references](.agents/context/references.md).
+
 ## Development
 
 | Task           | Command                                |

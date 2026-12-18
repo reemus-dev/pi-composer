@@ -9,19 +9,28 @@ Recall a message ─────┘         │
 
 ## Write · Layout, focus and long pastes
 
-**Layout example**, not a final visual design:
+**Writing area:** Keep the terminal background plain. Use two distinct,
+theme-colored horizontal rules to separate the draft from the conversation. Keep
+emphasis on the cursor and inline chips, without tinting the draft or the
+current line.
+
+**Layout example** (standard symbols):
 
 ```text
-── Working… ─────────────────────── paste again to expand ──
-  Compare [Image 1] with [Image 2].
-  Here is the failing run: [paste #1 +42 lines]
+── Working… ─────────────────── paste again to expand ─ ↧ ──
+Compare [Image 1] with [Image 2].
+Here is the failing run: [paste #1 +42 lines]
 ──────────────────────────────────────────────── ↓ Latest ──
 ```
 
 - **Idle:** Use no more rows than Pi's idle editor. Use the active theme, quiet
   labels and a clear cursor.
-- **Top border:** Keep Pi's working indicator and hidden-line count. Drop a
-  temporary hint before displacing either or adding a row.
+- **Drag selection:** Add no prompt prefix, padding or side borders to draft
+  rows. Keep the user's indentation. Handle buttons on click, never on a drag.
+- **Borders:** Keep Pi's thinking-level and Bash-mode colors.
+- **Top border:** Preserve Pi's working indicator on the left and hidden-line
+  count in the center. Fit actions on the right, then a temporary hint in the
+  remaining space. Omit what won't fit without adding a row or moving text.
 - **Bottom border:** Keep Pi's overflow count. Otherwise leave the full rule
   free for Presentable's inspection hints, copy actions and `↓ Latest`.
 
@@ -34,10 +43,57 @@ Recall a message ─────┘         │
 3. **While writing:** Preserve Pi's editing, commands, external editor and
    configured keys. Shortcuts below describe the reference setup.
 
+### Top-right actions · Stash, restore and undo clear
+
+Keep Stash and Restore in the same spot, four cells from the right edge. Undo
+clear sits four cells to their left, even when it appears alone. Each target
+includes the blank cell on either side of its icon. Fill unused space with the
+rule. Keep all actions available by keyboard.
+
+```text
+Writing                 ───────────── ↧ ──
+Draft stashed           ───────────── ↥ ──
+Cleared                 ───────── ↶ ──────
+Cleared with a stash    ───────── ↶ ─ ↥ ──
+```
+
+- **Glyphs:** Default to `↧` `↥` `↶`. Only with `PI_NERD_FONTS=1`, use the
+  preferred tray down, tray up and undo icons (`U+F0120`, `U+F011D`, `U+F054C`).
+  Pi 1.10 can't report the active font. Don't guess from the terminal name.
+- **Color:** Use the theme's muted color for Stash and accent for Restore and
+  Undo clear. The icon shape must distinguish actions without color.
+- **Hover, when supported:** Highlight just the three target cells. Show
+  `Stash draft`, `Restore draft`, `Append stashed draft` or `Undo clear` to the
+  left of the controls. The label temporarily replaces any paste hint. Omit it
+  if it won't fit. Moving the pointer shouldn't end the repeat-paste offer.
+
+- **Stash:** With a nonempty draft and no stash, set the whole draft aside in
+  memory for this session. Keep the cursor, collapsed pastes and images.
+- **Restore:** While a draft is stashed, the same button restores it. Return to
+  the saved cursor in an empty editor. Otherwise append a new paragraph at the
+  end, as in recall. Consume the stash only on success. One Undo restores both
+  the previous draft and the stash. Sending a message never triggers restore.
+- **Undo clear:** Show a separate button only after Pi's clear shortcut
+  (`Ctrl+C` by default) actually clears a nonempty draft. Restore the whole
+  draft in one step. Hide the button when editing resumes. Keep normal keyboard
+  Undo available. There is no Clear button.
+
+Clearing a draft leaves the stash alone. If both actions are available, show
+Undo clear and Restore together. Stashing, submitting or copying a selection
+must not trigger Undo clear.
+
+### Inline chips · Images and collapsed pastes
+
+Use **bold text on a subtle fill** for the whole chip, including its brackets.
+Use theme colors. Add no padding or decorative characters. Leave lookalikes that
+the user typed or pasted in ordinary text. When the cursor lands on a chip, swap
+foreground and background across the whole label to mark it as one unit.
+
 ### Long pastes
 
-Collapse a paste if it exceeds **10 lines** or **1,000 characters**. Show its
-size. Only the next action matters, not how much time passes.
+Collapse a paste if it exceeds **10 lines** or **1,000 characters**. Show the
+line count or, for 10 lines or fewer, the character count. Only the next action
+matters, not how much time passes.
 
 ```text
 Paste A, then B    [paste #1 +42 lines] [paste #2 +18 lines]
@@ -68,8 +124,7 @@ restores the exact text of the entire paste, including paths that became images.
 
 ### Edit and preview
 
-Capture the pixels **when attached**. Show each image as one inline `[Image N]`
-chip. Distinguish it from ordinary text without relying on color alone.
+Capture the pixels **when attached**. Show each image as one `[Image N]` chip.
 
 | Action                   | Result                                     |
 | ------------------------ | ------------------------------------------ |
@@ -80,8 +135,21 @@ chip. Distinguish it from ordinary text without relying on color alone.
 | Backspace or Delete      | Remove the whole chip.                     |
 | Undo deletion            | Restore the same image.                    |
 
-Show the image dimensions and, when available, the filename. Keep this
-information visible in the preview even without terminal graphics.
+Let the preview grow upward without moving the edited line. Left-align the
+image, preserve its proportions and show it without a frame. Put the caption
+**below the image**, immediately above the top border.
+
+```text
+Image 2  after.png  ·  1280 × 720
+──────────────────────────────────────────────────────
+Compare [Image 1] with [Image 2].
+──────────────────────────────────────────────────────
+```
+
+Use the theme accent for the image number and muted text for the filename and
+dimensions. Omit the filename if unknown. Shorten long filenames before losing
+the number or dimensions. Without graphics, show just the caption in the same
+position. A display limitation doesn't block sending.
 
 ### Image numbers and identity
 
@@ -102,8 +170,11 @@ Result           Before [Image 1]
 
 If the message should contain an image but Composer can't recover it reliably:
 
-- Show `[missing image 1]` in place, legibly even on narrow screens.
-- Keep the rest editable. Block sending until the user removes or replaces it.
+- Show `[missing image 1]` in place using the theme's error color. Keep the word
+  `missing` and the number legible even on narrow screens.
+- Keep the rest editable. Block sending until the user removes or replaces the
+  missing image. On a send attempt, explain the fix above the border:
+  `Remove or replace missing image 1 before sending.`
 - Never guess from a number, matching prose or today's file at an old path.
 
 ## Send · What reaches Pi and what appears in the conversation
@@ -156,14 +227,19 @@ Never send a second message to the model just to show a preview.
 | `Alt+H`                 | Search Project or All without changing the draft.    |
 | `/tree`                 | Navigate with Pi and edit the selected user message. |
 
+The reference setup uses `Ctrl+Shift+↑/↓` for Pi's prompt jumps. Stock
+fullscreen Pi 1.10 also binds `Ctrl+↑/↓` to those jumps. Respect the configured
+bindings. Don't intercept Pi's jumps to cycle project messages.
+
 ### Restore the editable message
 
 Keep the user's words, including paths they wrote, and restore the attached
 images. Remove only identifiable generated path lists and Pi's image processing
 notes. Never use a preview or a matching caption as proof of image identity.
 
-- **Queue:** Retrieve only undelivered messages. Keep Pi's steering and
-  follow-up behavior. Stopping the agent does not bring back a sent turn.
+- **Queue:** Preserve Pi's native queue retrieval and interruption behavior.
+  Restore each message Pi returns with its original attachments. Leave delivery
+  decisions to Pi.
 - **Session and project history:** Editing a result ends cycling. Moving past
   the newest entry restores the original draft, including the cursor, collapsed
   pastes and images.
@@ -175,25 +251,58 @@ notes. Never use a preview or a matching caption as proof of image identity.
 
 ### `Alt+H` · Find a message
 
+Pi's `/tree` already searches the current session and lets people copy prompts
+and replies. Use Composer to find and reuse **user messages across sessions**.
+
 - **Project** (default): Search the same Git checkout, including subfolders but
   excluding other worktrees. Outside Git, use the exact working directory.
 - **All:** Search across projects.
 
-Type to search. Show newest first, with age, project and image count where
-useful. Let the reader inspect full text and images before choosing, even when
-the list and preview can't fit side by side.
+Focus the search field on open. Type to filter. `Tab` or a click switches
+between Project and All without clearing the query. If Project has no matches,
+offer to search All. Never widen the search automatically.
+
+### Browse and preview
+
+```text
+History  release▏                                      Tab  Project   All
+─────────────────────────────────────────────────────────────────────────
+2 of 12                         │ studio · 2h ago                 1 image
+  18m  Draft release notes      │
+›  2h  Did the release improve… │ Did the release improve load times?
+   4h  Compare release builds   │ Compare both weeks in [Image 1].
+─────────────────────────────────────────────────────────────────────────
+Enter Append   Ctrl+R Replace   Ctrl+X Copy                     Esc Close
+```
+
+- **Wide:** List results on the left and preview the selection on the right.
+  **Narrow:** Stack a short list above the preview. **Short:** When neither
+  fits, show one result at a time with its position and the total. Reserve room
+  for search and actions first. Keep the selection visible across resizes.
+- **Results:** Show newest first. Include age, a snippet around the match, image
+  count when present and project name in All. Mark the selection with `›` and a
+  subtle fill. `↑` / `↓` or a click selects a result without applying it.
+- **Preview:** Open near the highlighted match. `PgUp` / `PgDn` or the wheel
+  over the preview scrolls through the full message and its recorded images
+  without changing the selection. Use the editor's image captions and fallback.
 
 ### Load, append, replace or copy
 
-| Action                   | Effect on the draft                                               |
-| ------------------------ | ----------------------------------------------------------------- |
-| `Enter` · empty draft    | Load the message.                                                 |
-| `Enter` · existing draft | Append a new paragraph at the end, regardless of cursor position. |
-| Replace                  | Replace the whole draft.                                          |
-| Copy                     | Copy message text. Leave the draft untouched.                     |
-| Cancel                   | Return to the same content and cursor.                            |
+Show clickable actions with their keys in the footer. Label Enter **Load** or
+**Append** to match the draft. Only offer Replace when there is a draft.
 
-**Nothing submits.** One Undo reverses a load, append or replacement.
+| Action             | Effect                                                         | History   |
+| ------------------ | -------------------------------------------------------------- | --------- |
+| `Enter` · Load     | Put the message into the empty editor.                         | Close     |
+| `Enter` · Append   | Add a new paragraph at the end, regardless of cursor position. | Close     |
+| `Ctrl+R` · Replace | Replace the whole draft.                                       | Close     |
+| `Ctrl+X` · Copy    | Copy the message text using Pi's configured message copy key.  | Stay open |
+| `Esc` · Close      | Return to the unchanged draft and cursor.                      | Close     |
+
+**Copy** briefly shows `Copied` on success. Keep the query, selection, preview
+position and draft intact. **Load, Append and Replace** include attachments and
+return focus to the editor. One Undo reverses the entire change. Nothing
+submits.
 
 ### History source and search results
 
@@ -265,15 +374,20 @@ reopened, at 54, 80 and 130+ columns in light and dark themes.
   delete it and undo. Paste a log mentioning the same files.
 - **Check:** The cursor and preview stay on the second chip across resize. Undo
   restores the deleted image. The log stays literal and adds no attachments.
+- **Compare:** Type `[Image 1]` next to the real chip. Only the attachment gets
+  chip styling and a preview. Switch between portrait and landscape images, then
+  try without graphics. The caption and edited line stay in place. The attached
+  pixels still reach Pi.
 
 ### 3. Retrieve identical captions with different screenshots
 
 - **Try:** Queue one steering message and one follow-up. Start a third draft
   with its own image. Retrieve with `Alt+↑`, then try `Esc` in a fresh run. Edit
   and resubmit.
-- **Check:** Only `Esc` stops generation. Each image block and path matches the
-  right screenshot in the combined message. No extra turns appear. Presentable
-  shows one set of thumbnails per request, live and reopened.
+- **Check:** Only `Esc` stops generation. Each message Pi returns keeps its own
+  screenshot, as does the existing draft. After resubmission, each image block
+  matches its numbered path. Composer adds no turns. Presentable shows one set
+  of thumbnails per request, live and reopened.
 
 ### 4. Reopen after files change
 
@@ -288,13 +402,28 @@ reopened, at 54, 80 and 130+ columns in light and dark themes.
 
 - **Search:** From a subfolder, Project includes the rest of the checkout but
   excludes sibling worktrees. All includes both.
-- **Preview, copy and cancel:** The draft and cursor stay unchanged.
-- **Append:** Combine two messages that each have an `[Image 1]`. Both images
-  remain distinct. The new paragraph goes at the end, not at the cursor.
+- **Preview:** Find a match deep in a long prompt. Scroll to an image, then
+  resize from split to stacked to one result. The selection stays visible.
+- **Copy:** Keep history open at the same match and scroll position. `Esc`
+  returns to the original draft and cursor.
+- **Append:** Press `Enter` to combine two messages that each have an
+  `[Image 1]`. History closes and the editor regains focus. Both images remain
+  distinct. The new paragraph goes at the end, not at the cursor.
 - **Undo, replace and undo again:** Each Undo restores the original text,
   cursor, collapsed pastes and images. Nothing submits.
 
-### 6. Switch between writing and reading
+### 6. Stash a draft and clear another
+
+- **Try:** Stash a draft with an image and a collapsed paste. Type a second
+  draft, clear it with `Ctrl+C`, then click Undo clear. Restore the stash.
+- **Check:** Both buttons were available after clearing. The second draft comes
+  back intact and the first appends below it. One Undo puts the first draft back
+  in the stash. Send the second draft. Restore the first into the empty editor
+  and check the original cursor position.
+- **Compare:** Drag across indented and soft-wrapped text. Check the clipboard
+  for added spaces, glyphs and line breaks. Copying must not trigger a button.
+
+### 7. Switch between writing and reading
 
 - **Try:** Send a multiline paste followed by Enter as Rex does. With a mixed
   draft, try a native question and external edit. In Presentable, inspect a sent
