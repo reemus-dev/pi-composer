@@ -1,5 +1,4 @@
 import {
-  copyToClipboard,
   type KeybindingsManager,
   type Theme,
 } from "@earendil-works/pi-coding-agent";
@@ -12,13 +11,15 @@ import {
   type TUI,
   type TuiMouseEvent,
   visibleWidth,
-  wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import {type Draft, numbered} from "./draft.js";
 import type {History, Prompt} from "./history.js";
-import {preview} from "./media.js";
+import {Layout} from "./layout.js";
+import {copyDraft, preview} from "./media.js";
+import type {Selection, Surface} from "./selection.js";
 
 type Choice = {draft: Draft; replace: boolean} | undefined;
+type Action = "append" | "replace" | "copy";
 type Hit = {prompt: Prompt; start: number; end: number};
 type Target = {row: number; left: number; right: number; run: () => void};
 
@@ -76,7 +77,8 @@ export class Picker {
   private timer?: ReturnType<typeof setTimeout>;
   private targets: Target[] = [];
   private panel = {x: 0, y: 0, height: 0};
-  private wrapped?: {width: number; lines: string[]};
+  private wrapped?: {width: number; layout: Layout};
+  surface?: Surface;
   private scroll?: number;
 
   constructor(
@@ -85,6 +87,7 @@ export class Picker {
     private readonly history: History,
     private readonly hasDraft: boolean,
     private readonly keys: KeybindingsManager,
+    private readonly selection: Selection,
     private readonly done: (result?: Choice) => void,
   ) {
     this.input = new Input({
@@ -161,7 +164,7 @@ export class Picker {
     if (hit && hit.prompt.images > 0 && !this.draft) void this.load(hit);
   }
 
-  private async load(hit: Hit, replace?: boolean) {
+  private async load(hit: Hit, action?: "append" | "replace") {
     try {
       this.loading ??= {prompt: hit.prompt, promise: hit.prompt.load()};
       const loading = this.loading;
@@ -170,14 +173,12 @@ export class Picker {
         this.scan.signal.aborted ||
         loading !== this.loading ||
         hit !== this.hits[this.index]
-      )
+      ) {
         return;
-      this.draft = draft;
-      if (replace === undefined) {
-        this.tui.requestRender();
-      } else {
-        this.done({draft, replace});
       }
+      this.draft = draft;
+      if (action === undefined) this.tui.requestRender();
+      else this.done({draft, replace: action === "replace"});
     } catch {
       if (this.scan.signal.aborted || hit !== this.hits[this.index]) return;
       this.loading = undefined;
@@ -186,20 +187,19 @@ export class Picker {
     }
   }
 
-  private apply(replace: boolean) {
+  private apply(action: Action) {
     const hit = this.hits[this.index];
     if (!hit) return;
     this.pinned = true;
-    void this.load(hit, replace);
+    if (action === "copy") void this.copy(hit);
+    else void this.load(hit, action);
   }
 
-  private async copy() {
-    const hit = this.hits[this.index];
-    if (!hit) return;
-    this.pinned = true;
+  private async copy(hit: Hit) {
+    const pending = this.loading?.promise;
     let notice = "Copied";
     try {
-      await copyToClipboard(hit.prompt.text);
+      await copyDraft(() => pending ?? hit.prompt.load());
     } catch {
       notice = "Copy failed";
     }
@@ -231,10 +231,11 @@ export class Picker {
     else if (matchesKey(data, Key.down)) this.move(this.index + 1);
     else if (matchesKey(data, Key.pageUp)) this.pan(-step);
     else if (matchesKey(data, Key.pageDown)) this.pan(step);
-    else if (matchesKey(data, Key.enter)) this.apply(false);
-    else if (this.keys.matches(data, "app.message.copy")) void this.copy();
-    else if (this.hasDraft && matchesKey(data, Key.ctrl("r"))) this.apply(true);
-    else {
+    else if (matchesKey(data, Key.enter)) this.apply("append");
+    else if (this.keys.matches(data, "app.message.copy")) this.apply("copy");
+    else if (this.hasDraft && matchesKey(data, Key.ctrl("r"))) {
+      this.apply("replace");
+    } else {
       const before = this.input.getValue();
       this.input.handleInput(data);
       const safe = replaceControlCharacters(this.input.getValue()).slice(
@@ -278,7 +279,6 @@ export class Picker {
       this.theme.fg("accent", this.theme.bold(text));
     const muted = (text: string) => this.theme.fg("muted", text);
     const title = this.theme.fg("border", "── ") + accent("History") + " ";
-    const tabs = width >= 35 ? muted(" Tab  ") : " ";
     const left = width - 16;
     const project = this.button(0, left, "Project", () => {
       if (this.all) void this.search(false);
@@ -286,13 +286,12 @@ export class Picker {
     const all = this.button(0, left + 10, "All", () => {
       if (!this.all) void this.search(true);
     });
-    const space = Math.max(0, left - visibleWidth(title + tabs));
+    const space = Math.max(0, left - visibleWidth(title) - 1);
     return (
       title +
-      this.theme.fg("border", "─".repeat(space)) +
-      tabs +
+      this.theme.fg("border", "─".repeat(space) + " ") +
       (this.all ? muted(project) : accent(project)) +
-      "   " +
+      this.theme.fg("borderMuted", " │ ") +
       (this.all ? accent(all) : muted(all)) +
       this.theme.fg("border", " ──")
     );
@@ -310,29 +309,39 @@ export class Picker {
   }
 
   private footer(row: number, width: number) {
-    const key = this.keys
-      .getKeys("app.message.copy")[0]
-      ?.replaceAll(/(^|\+)\w/gu, (s) => s.toUpperCase());
     const actions = [
       {
         key: "Enter",
         label: this.hasDraft ? "Append" : "Load",
-        run: () => this.apply(false),
+        run: () => this.apply("append"),
       },
     ];
     if (this.hasDraft)
       actions.push({
         key: "Ctrl+R",
         label: "Replace",
-        run: () => this.apply(true),
+        run: () => this.apply("replace"),
       });
     actions.push(
-      {key: key ?? "", label: "Copy", run: () => void this.copy()},
+      {
+        key:
+          this.keys
+            .getKeys("app.message.copy")[0]
+            ?.replaceAll(/(^|\+)\w/gu, (s) => s.toUpperCase()) ?? "",
+        label: "Copy",
+        run: () => this.apply("copy"),
+      },
+      {key: "Tab", label: "Scope", run: () => void this.search(!this.all)},
       {key: "Esc", label: "Close", run: () => this.done()},
     );
-    const labels = actions.map((a) => `${a.key} ${a.label}`.trim());
-    const compact = visibleWidth(labels.join(" ")) > width;
-    const gap = visibleWidth(labels.join("   ")) <= width ? "   " : " ";
+    const fits = (gap: string) =>
+      visibleWidth(
+        actions.map((a) => `${a.key} ${a.label}`.trim()).join(gap),
+      ) <= width;
+    // Scope is also clickable in the header. Keep the other shortcuts first.
+    if (!fits(" ")) actions.splice(-2, 1);
+    const compact = !fits(" ");
+    const gap = fits("   ") ? "   " : " ";
     let line = "  ";
     for (const action of actions) {
       const shortcut =
@@ -368,13 +377,16 @@ export class Picker {
   }
 
   private detail(hit: Hit, width: number, height: number) {
-    if (!this.wrapped || this.wrapped.width !== width) {
-      const lines = wrapTextWithAnsi(highlight(hit, this.theme), width);
-      this.wrapped = {width, lines};
-      const match = lines.findIndex((line) => line.includes("\u001B["));
-      this.scroll = Math.max(0, match - Math.floor(height / 3));
+    if (
+      !this.wrapped ||
+      this.wrapped.width !== width ||
+      (this.draft && this.wrapped.layout.draft !== this.draft)
+    ) {
+      const layout = new Layout(this.draft ?? [hit.prompt.text], width, hit);
+      this.wrapped = {width, layout};
+      this.scroll = Math.max(0, layout.matchRow - Math.floor(height / 3));
     }
-    const text = this.wrapped.lines;
+    const {layout} = this.wrapped;
     const images: string[][] = [];
     for (const {part, number} of numbered(this.draft ?? [])) {
       if (typeof part !== "string" && part.type === "image")
@@ -384,12 +396,28 @@ export class Picker {
     }
     const total = images.reduce(
       (sum, block) => sum + block.length,
-      text.length,
+      layout.height,
     );
     const top = Math.min(this.scroll ?? 0, Math.max(0, total - height));
     this.scroll = top;
-    const rows = text.slice(top, top + height);
-    let at = text.length;
+    if (top < layout.height && (!hit.prompt.images || this.draft)) {
+      this.surface = {
+        ...this.panel,
+        layout,
+        first: top,
+        height: Math.min(height, layout.height - top),
+      };
+    }
+    const rows = layout.render(
+      -1,
+      false,
+      false,
+      this.theme,
+      top,
+      height,
+      this.selection.range(layout),
+    );
+    let at = layout.height;
     for (const block of images) {
       // Never emit a graphics placement whose upper rows are outside the panel.
       if (at >= top && at + block.length <= top + height) rows.push(...block);
@@ -405,6 +433,7 @@ export class Picker {
 
   render(width: number, focused: boolean, reserved: number) {
     this.targets = [];
+    this.surface = undefined;
     this.input.focused = focused;
     const rows = this.tui.terminal.rows;
     const height = Math.max(
@@ -465,8 +494,8 @@ export class Picker {
     const stacked = !split && size > 0;
     const offset = stacked ? size + 1 : 0;
     const h = height - offset;
-    const detail = this.detail(hit, Math.max(1, width - x - 1), h);
     this.panel = {x, y: row + offset, height: h};
+    const detail = this.detail(hit, Math.max(1, width - x - 1), h);
     if (!split) {
       if (stacked) list.push(this.theme.fg("borderMuted", "─".repeat(width)));
       return [...list, ...detail.map((line) => "  " + line)];

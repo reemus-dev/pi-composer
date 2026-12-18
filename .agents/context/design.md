@@ -127,8 +127,28 @@ Composer embeds images only. For other file types, keep the path as text.
 | Typed path, URL, prose, log or command | Keep the input literal.                                     |
 | Typed or pasted `[Image 1]`            | Keep the label literal. It attaches nothing.                |
 
-Accept batches and paths with spaces. After automatic conversion, **one Undo**
-restores the exact text of the entire paste, including paths that became images.
+Accept batches and paths with spaces. After converting a batch of paths, **one
+Undo** restores the exact text of the entire paste, including paths that became
+images.
+
+### Copy and paste
+
+Use the same clipboard format for **History Copy** and **dragging across the
+draft or History preview** in fullscreen Pi. Respect Pi's copy-on-select
+setting. Copy whole chips, expand collapsed pastes and preserve the original
+line breaks, not the screen wrapping.
+
+```text
+Selected in Composer    Compare [Image 1] with this.
+Clipboard               Compare /…/copy-….png with this.
+Paste in Composer       Compare [Image 1] with this.
+```
+
+Each image becomes a bare path to a private temporary copy of its captured
+pixels. Ordinary Paste restores those images inline, even in another local
+session. Only Composer's copy paths have this meaning inside prose. Show a
+missing chip if a copy disappeared or changed. One Undo removes the entire
+pasted selection.
 
 ### Edit and preview
 
@@ -244,7 +264,7 @@ Never send a second message to the model just to show a preview.
 | `Alt+H`                 | Search Project or All without changing the draft.    |
 | `/tree`                 | Navigate with Pi and edit the selected user message. |
 
-The reference setup uses `Ctrl+Shift+↑/↓` for Pi's prompt jumps. Stock
+The demo and reference setup use `Ctrl+Shift+↑/↓` for Pi's prompt jumps. Stock
 fullscreen Pi 1.10 also binds `Ctrl+↑/↓` to those jumps. Respect the configured
 bindings. Don't intercept Pi's jumps to cycle project messages.
 
@@ -288,14 +308,14 @@ search cursor and size the panel to its content. Keep the search field steady as
 results narrow. Omit the empty draft when there's nothing to show.
 
 ```text
-── History ─────────────────────────────────────────── Tab  Project   All ──
+── History ──────────────────────────────────────────────── Project │ All ──
   release▏                                                           2 of 12
 ────────────────────────────────────────────────────────────────────────────
    18m  Draft release notes       │ Did the release improve load times?
  ›  2h  Did the release…    1 img │ Compare both weeks in [Image 1].
     4h  Compare release builds    │
 ────────────────────────────────────────────────────────────────────────────
-  Enter Append   Ctrl+R Replace   Ctrl+X Copy                    Esc Close
+  Enter Append   Ctrl+R Replace   Ctrl+X Copy   Tab Scope        Esc Close
 ────────────────────────────────────────────────────────────────────────────
 Compare the results.
 ────────────────────────────────────────────────────────────────────────────
@@ -322,12 +342,15 @@ Show clickable actions with their keys in the footer. Label Enter **Load** or
 | `Enter` · Load     | Put the message into the empty editor.                         | Close     |
 | `Enter` · Append   | Add a new paragraph at the end, regardless of cursor position. | Close     |
 | `Ctrl+R` · Replace | Replace the whole draft.                                       | Close     |
-| `Ctrl+X` · Copy    | Copy the message text using Pi's configured message copy key.  | Stay open |
+| `Ctrl+X` · Copy    | Copy the message, including its images, to the clipboard.      | Stay open |
 | `Esc` · Close      | Return to the unchanged draft and cursor.                      | Close     |
 
-**Copy** briefly shows `Copied` on success. Keep the query, selection, preview
-position and draft intact. **Load, Append and Replace** include attachments and
-return focus to the editor. One Undo reverses the entire change. Nothing
+**Copy** preserves the query, selection, preview position and draft. Show
+`Copied` on success. Use Pi's configured copy key. With a text selection in the
+preview, copy only that selection.
+
+**Load, Append and Replace** include attachments and return focus to the editor.
+One Undo (`Ctrl+-` by default on macOS) reverses the entire change. Nothing
 submits.
 
 ### History source and search results
@@ -432,8 +455,10 @@ reopened, at 54, 80 and 130+ columns in light and dark themes.
   excludes sibling worktrees. All includes both.
 - **Preview:** Find a match deep in a long prompt. Scroll to an image, then
   resize from split to stacked to one result. The selection stays visible.
-- **Copy:** Keep history open at the same match and scroll position. `Esc`
-  returns to the original draft and cursor.
+- **Copy:** Keep History open at the same match and scroll position. `Esc`
+  returns to the original draft and cursor. Paste in a second local session.
+  Compare with dragging across the same content in the preview and the draft.
+  Only real chips become paths on the clipboard and images on paste.
 - **Append:** Press `Enter` to combine two messages that each have an
   `[Image 1]`. History closes and the editor regains focus. Both images remain
   distinct. The new paragraph goes at the end, not at the cursor.

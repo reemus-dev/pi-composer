@@ -22,9 +22,10 @@ import {append, Editing, end} from "./editing.js";
 import {History} from "./history.js";
 import {EditingKeys, enter, pasteKey} from "./keys.js";
 import {Layout} from "./layout.js";
-import {clipboard, pastedPaths, preview} from "./media.js";
+import {clipboard, pastedText, preview} from "./media.js";
 import {Submissions} from "./message.js";
 import {Picker} from "./picker.js";
+import {Selection} from "./selection.js";
 import {clean, externalEdit, pasteText} from "./transfer.js";
 
 const START = "\u001B[200~";
@@ -36,6 +37,7 @@ export class Composer extends CustomEditor {
   private readonly ctx: ExtensionContext;
   private readonly keys: KeybindingsManager;
   private readonly editing = new Editing();
+  private readonly selection: Selection;
   private readonly editingKeys = new EditingKeys();
   private readonly border = new Border();
   private hintTimer?: ReturnType<typeof setTimeout>;
@@ -69,6 +71,7 @@ export class Composer extends CustomEditor {
   ) {
     super(tui, theme, keys, {paddingX: 0, embedWorkingStatus: true});
     this.ctx = ctx;
+    this.selection = new Selection(tui);
     this.submissions = new Submissions(commands);
     this.keys = keys;
     this.prompts = new History(ctx);
@@ -200,6 +203,7 @@ export class Composer extends CustomEditor {
 
   private change(action: () => void | "update" | "cancel") {
     const before = this.editing.current.draft;
+    this.selection.clear();
     this.alert = "";
     this.column = undefined;
     this.border.hover = undefined;
@@ -269,8 +273,13 @@ export class Composer extends CustomEditor {
       ? this.picker.render(width, this.focused, this.visible + 2)
       : this.above(width);
     this.top = above.length;
-    if (this.picker && !this.getText() && !this.border.indicator)
+    this.selection.update(
+      {layout, x: 0, y: this.top + 1, first: this.first, height: this.visible},
+      this.picker?.surface,
+    );
+    if (this.picker && !this.getText() && !this.border.indicator) {
       return [...above, this.renderBottomBorder(width, 0)];
+    }
     return [
       ...above,
       this.border.render(
@@ -287,6 +296,7 @@ export class Composer extends CustomEditor {
         this.ctx.ui.theme,
         this.first,
         this.visible,
+        this.selection.range(layout),
       ),
       this.renderBottomBorder(width, layout.height - this.first - this.visible),
       ...this.menu.render(width),
@@ -295,6 +305,8 @@ export class Composer extends CustomEditor {
 
   override handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     const y = event.y - this.top;
+    const selection = this.selection.handleMouse(event);
+    if (selection) return selection;
     if (this.picker) {
       if (y < 0 || this.editing.current.draft.length === 0)
         return this.picker.handleMouse(event);
@@ -368,6 +380,7 @@ export class Composer extends CustomEditor {
       this.prompts,
       draft.length > 0,
       this.keys,
+      this.selection,
       (result) => {
         this.picker?.dispose();
         this.picker = undefined;
@@ -498,9 +511,7 @@ export class Composer extends CustomEditor {
     this.serialize(async () => {
       const cwd = this.ctx.cwd;
       const result =
-        text === undefined
-          ? await clipboard(cwd)
-          : {text, draft: await pastedPaths(text, cwd)};
+        text === undefined ? await clipboard(cwd) : await pastedText(text, cwd);
       if (!result) throw new Error("Clipboard is empty.");
       if (this.closed) return;
       if (this.editing.current !== original)
@@ -530,6 +541,12 @@ export class Composer extends CustomEditor {
 
   override handleInput(data: string) {
     if (this.closed || isKeyRelease(data)) return;
+    const copy =
+      this.keys.matches(data, "app.message.copy") ||
+      this.keys.matches(data, "app.clear");
+    const copied = copy && this.selection.copy();
+    this.selection.clear();
+    if (copied) return;
     if (this.picker) {
       this.picker.handleInput(data);
       return;

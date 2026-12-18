@@ -1,14 +1,22 @@
 import {execFile} from "node:child_process";
+import {hash} from "node:crypto";
 import {mkdtemp, readFile, stat, writeFile} from "node:fs/promises";
 import {homedir, tmpdir} from "node:os";
 import {isAbsolute, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {
   convertToPng,
+  copyToClipboard,
   detectSupportedImageMimeTypeFromFile,
 } from "@earendil-works/pi-coding-agent";
 import {getNativeClipboard, type NativeClipboard} from "@earendil-works/pi-tui";
-import type {Draft, Part, Picture} from "./draft.js";
+import {
+  type Draft,
+  join as joinDraft,
+  type Part,
+  type Picture,
+} from "./draft.js";
+import {clean} from "./transfer.js";
 
 export {preview} from "./preview.js";
 
@@ -120,6 +128,78 @@ export async function pastedPaths(
 
 // ─── Clipboard ───
 
+// A bare path works outside Composer too. Only our private snapshots are
+// references inside prose. A regular filename in a log stays literal.
+// Profiles (including the demo) can have different TMPDIR values.
+const COPY_DIR = process.platform === "win32" ? tmpdir() : "/tmp";
+const COPY_ROOT = join(COPY_DIR, "pi-composer-").replaceAll(
+  /[.*+?^${}()|[\]\\]/gu,
+  "\\$&",
+);
+const COPY_PATH = new RegExp(
+  `${COPY_ROOT}[a-zA-Z0-9]{6}[/\\\\]copy-([a-f0-9]{16})\\.(png|jpeg|gif|webp|bmp)`,
+  "gu",
+);
+
+function fingerprint(bytes: Buffer) {
+  return hash("sha256", bytes).slice(0, 16);
+}
+
+// A slow History read must not overwrite a later selection.
+let copying = Promise.resolve();
+
+export function copyDraft(read: () => Draft | Promise<Draft>) {
+  const next = copying.then(read).then(writeDraft);
+  copying = next.catch(() => {});
+  return next;
+}
+
+async function writeDraft(draft: Draft) {
+  const pieces = await Promise.all(
+    draft.map(async (part) => {
+      if (typeof part === "string") return part;
+      if (part.type === "paste") return part.text;
+      if (part.type === "missing") {
+        throw new Error("Cannot copy a missing image.");
+      }
+      const bytes = Buffer.from(part.data, "base64");
+      return temporaryImage(
+        bytes,
+        part.mimeType,
+        COPY_DIR,
+        `copy-${fingerprint(bytes)}`,
+      );
+    }),
+  );
+  await copyToClipboard(pieces.join(""));
+}
+
+export async function pastedText(text: string, cwd: string) {
+  const parts: Part[] = [];
+  let start = 0;
+  for (const match of text.matchAll(COPY_PATH)) {
+    const path = match[0];
+    const file = await stat(path).catch(() => {});
+    const bytes = file?.isFile()
+      ? await readFile(path).catch(() => {})
+      : undefined;
+    parts.push(clean(text.slice(start, match.index)));
+    if (bytes && fingerprint(bytes) === match[1]) {
+      parts.push({
+        type: "image",
+        data: bytes.toString("base64"),
+        mimeType: `image/${match[2]}`,
+        path,
+      });
+    } else parts.push({type: "missing"});
+    start = match.index + path.length;
+  }
+  if (start) {
+    return {text: "", draft: joinDraft(parts, [clean(text.slice(start))])};
+  }
+  return {text, draft: await pastedPaths(text, cwd)};
+}
+
 function pasteCommand(command: string, ...args: string[]) {
   return new Promise<Buffer | undefined>((done) => {
     execFile(
@@ -186,6 +266,7 @@ function unavailable(): never {
 export async function clipboard(
   cwd: string,
 ): Promise<{text: string; draft?: Draft} | undefined> {
+  await copying;
   const native = (await waylandClipboard()) ?? getNativeClipboard();
   // Fall through on absent formats, not failed transfers: Enter may already be queued.
   const paths = await native?.getFilePaths?.().catch(unavailable);
@@ -209,7 +290,7 @@ export async function clipboard(
   if (text === undefined && process.platform === "darwin")
     text = (await pasteCommand("pbpaste"))?.toString();
   if (text === undefined) unavailable();
-  if (text) return {text, draft: await pastedPaths(text, cwd)};
+  if (text) return pastedText(text, cwd);
 }
 
 // ─── Submission ───
@@ -224,10 +305,19 @@ export async function imagePath(picture: Picture): Promise<string> {
       if (original?.equals(bytes)) return path;
     }
   }
-  const extension =
-    /^image\/(png|jpeg|gif|webp|bmp)$/u.exec(mimeType)?.[1] ?? "bin";
-  const directory = await mkdtemp(join(tmpdir(), "pi-composer-"));
-  const file = join(directory, `image.${extension}`);
+  return temporaryImage(bytes, mimeType, tmpdir(), "image");
+}
+
+async function temporaryImage(
+  bytes: Buffer,
+  mimeType: string,
+  root: string,
+  name: string,
+) {
+  const extension = /^image\/(png|jpeg|gif|webp|bmp)$/u.exec(mimeType)?.[1];
+  if (!extension) throw new TypeError("Unsupported image format.");
+  const directory = await mkdtemp(join(root, "pi-composer-"));
+  const file = join(directory, `${name}.${extension}`);
   await writeFile(file, bytes, {mode: 0o600, flag: "wx"});
   return file;
 }

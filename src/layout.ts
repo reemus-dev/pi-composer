@@ -14,7 +14,10 @@ type Stop = {
   column: number;
   text: string;
   chip?: Chip["type"];
+  match?: boolean;
 };
+
+export type Range = {start: number; end: number};
 
 // Draft labels are ASCII. Keep the number and, in particular, missing status.
 function fitLabel(label: string, chip: Chip, number: number, width: number) {
@@ -28,8 +31,10 @@ function fitLabel(label: string, chip: Chip, number: number, width: number) {
 }
 
 function paint(stop: Stop, active: boolean, selected: boolean, theme: Theme) {
-  if (!stop.chip)
-    return active ? renderFakeCursor(stop.text || " ") : stop.text;
+  if (!stop.chip) {
+    if (active) return renderFakeCursor(stop.text || " ");
+    return stop.match ? theme.bold(theme.fg("accent", stop.text)) : stop.text;
+  }
   const color = stop.chip === "missing" ? "error" : "accent";
   const text =
     active && !selected
@@ -37,13 +42,19 @@ function paint(stop: Stop, active: boolean, selected: boolean, theme: Theme) {
       : stop.text;
   const chip = theme.bg("selectedBg", theme.fg(color, theme.bold(text)));
   // Keep the whole chip selected even when Pi hides the fake cursor for hardware cursors.
-  return active && selected ? theme.inverse(chip) : chip;
+  return (active && selected) || stop.match ? theme.inverse(chip) : chip;
 }
 
 export class Layout {
   private readonly rows: Stop[][] = [];
+  readonly structured: boolean;
 
-  constructor(draft: Draft, width: number) {
+  constructor(
+    readonly draft: Draft,
+    width: number,
+    match?: Range,
+  ) {
+    this.structured = draft.some((part) => typeof part !== "string");
     const limit = Math.max(1, width - 1);
     const row: Stop[] = [];
     let column = 0;
@@ -64,6 +75,7 @@ export class Layout {
       wrap();
     };
 
+    let labelOffset = 0;
     const append = (
       offset: number,
       text: string,
@@ -73,7 +85,12 @@ export class Layout {
       const boundary = chip !== undefined || /^\s/u.test(text);
       if (column + cells > limit && !boundary && wordStart > 0) wrap(wordStart);
       if (column + cells > limit) wrap();
-      row.push({offset, column, text, chip});
+      const stop: Stop = {offset, column, text, chip};
+      if (match) {
+        const from = offset + labelOffset;
+        stop.match = from < match.end && from + text.length > match.start;
+      }
+      row.push(stop);
       column += cells;
       if (boundary) wordStart = row.length;
     };
@@ -82,6 +99,7 @@ export class Layout {
       if (typeof part !== "string") {
         const label = fitLabel(text, part, number, limit);
         append(start, label, label.length, part.type);
+        labelOffset += text.length - 1;
         continue;
       }
       for (const {segment, index} of graphemes.segment(part)) {
@@ -106,6 +124,10 @@ export class Layout {
     return this.rows.length;
   }
 
+  get matchRow() {
+    return this.rows.findIndex((line) => line.some((stop) => stop.match));
+  }
+
   position(cursor: number) {
     const row = Math.max(
       0,
@@ -116,8 +138,21 @@ export class Layout {
   }
 
   offset(row: number, column: number) {
-    const line = this.rows[Math.max(0, Math.min(row, this.height - 1))]!;
-    return (line.findLast((item) => item.column <= column) ?? line[0]!).offset;
+    return this.cell(Math.max(0, Math.min(row, this.height - 1)), column).start;
+  }
+
+  // A drag selects whole graphemes and chips, not their displayed cells.
+  cell(row: number, column: number): Range {
+    const line = this.rows[row]!;
+    const index = Math.max(
+      0,
+      line.findLastIndex((stop) => stop.column <= column),
+    );
+    const stop = line[index]!;
+    const start = stop.offset;
+    const end =
+      line[index + 1]?.offset ?? this.rows[row + 1]?.[0]?.offset ?? start;
+    return {start, end: stop.text ? end : start};
   }
 
   render(
@@ -127,14 +162,20 @@ export class Layout {
     theme: Theme,
     firstRow: number,
     count: number,
+    selection?: Range,
   ) {
     const start = Math.max(0, firstRow);
     return this.rows.slice(start, start + Math.max(0, count)).map((line) => {
       let result = "";
       for (const stop of line) {
-        const active = stop.offset === cursor;
+        const marked =
+          selection &&
+          stop.offset >= selection.start &&
+          stop.offset < selection.end;
+        const active = !marked && stop.offset === cursor;
         if (active && focused) result += CURSOR_MARKER;
-        result += paint(stop, active, selected, theme);
+        const text = paint(stop, active, selected, theme);
+        result += marked ? theme.inverse(text) : text;
       }
       return result;
     });

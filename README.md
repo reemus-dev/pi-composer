@@ -21,6 +21,10 @@ writing, editing and reusing messages easier.**
 - Attach images from the clipboard, pasted file paths or drag and drop.
 - Display attachments inline as compact, editable chips.
 - Preview images by clicking or moving the cursor onto them.
+- Copy text and images together from History or a selection in fullscreen Pi.
+  Paste as usual, even in another local Composer session. Composer creates
+  temporary files for copied images, so you don't need to save screenshots
+  first.
 - Send both the image and a usable file path to the agent.
 - Warn about missing attachments and prevent incomplete messages from being
   sent.
