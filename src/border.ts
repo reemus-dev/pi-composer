@@ -1,0 +1,88 @@
+import type {CustomEditor, Theme} from "@earendil-works/pi-coding-agent";
+import {visibleWidth} from "@earendil-works/pi-tui";
+import type {Editing} from "./editing.js";
+
+type Action = "stash" | "restore" | "undo";
+type Indicator = Parameters<CustomEditor["setWorkingStatusIndicator"]>[0];
+const icons =
+  process.env.PI_NERD_FONTS === "1"
+    ? {stash: "\u{F0120}", restore: "\u{F011D}", undo: "\u{F054C}"}
+    : {stash: "↧", restore: "↥", undo: "↶"};
+
+function hint(editing: Editing, hover?: Action) {
+  switch (hover) {
+    case "stash":
+      return "Stash draft";
+    case "restore":
+      return editing.current.draft.length > 0
+        ? "Append stashed draft"
+        : "Restore draft";
+    case "undo":
+      return "Undo clear";
+    case undefined:
+      return editing.canExpand ? "paste again to expand" : "";
+  }
+}
+
+export class Border {
+  indicator: Indicator;
+  hover?: Action;
+  private readonly buttons = new Map<number, Action>();
+
+  hit(column: number) {
+    return this.buttons.get(column);
+  }
+
+  render(
+    width: number,
+    hidden: number,
+    editing: Editing,
+    theme: Theme,
+    rule: (s: string) => string,
+  ) {
+    this.buttons.clear();
+    const line = (n: number) => rule("─".repeat(Math.max(0, n)));
+    const overflow = hidden > 0 ? ` ↑ ${hidden} more ` : "";
+    const middle = Math.floor((width - visibleWidth(overflow)) / 2);
+    let left = "";
+    const status = this.indicator;
+    if (status && width > 5) {
+      const room = (overflow && middle > 5 ? middle : width) - 5;
+      let label = status.renderInBorder(room);
+      if (visibleWidth(label) > room)
+        label = status.renderSpinnerInBorder(room);
+      if (label && visibleWidth(label) <= room) left = `${line(2)} ${label} `;
+    }
+    if (overflow && middle > visibleWidth(left)) {
+      left += line(middle - visibleWidth(left)) + rule(overflow);
+    }
+    const minimum = visibleWidth(left) + 1;
+    let right = "";
+    const button = (action: Action) => {
+      const icon = icons[action];
+      const cells = visibleWidth(icon) + 2;
+      const gap = right ? 1 : 2;
+      const start = width - visibleWidth(right) - gap - cells;
+      if (start < minimum) return;
+      for (let i = 0; i < cells; i++) this.buttons.set(start + i, action);
+      const fg = theme.fg(action === "stash" ? "muted" : "accent", ` ${icon} `);
+      right =
+        (this.hover === action ? theme.bg("selectedBg", fg) : fg) +
+        line(gap) +
+        right;
+    };
+    if (editing.current.stash) button("restore");
+    else if (editing.current.draft.length > 0) button("stash");
+    if (editing.cleared) button("undo");
+    const label = hint(editing, this.hover);
+    if (
+      label &&
+      minimum + visibleWidth(label) + 3 <= width - visibleWidth(right)
+    ) {
+      right = theme.fg("muted", ` ${label} `) + line(1) + right;
+    }
+    return (
+      left + line(width - visibleWidth(left) - visibleWidth(right)) + right
+    );
+  }
+}

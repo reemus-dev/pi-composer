@@ -3,7 +3,7 @@
 **Pi Composer is a replacement for Pi's built-in input editor, designed to make
 writing, editing and reusing messages easier.**
 
-These are **planned features**, not yet implemented.
+**Development preview.** Rex Composer compatibility is still planned.
 
 ## Writing and editing
 
@@ -44,5 +44,5 @@ These are **planned features**, not yet implemented.
 ## Integration
 
 - Work independently of other Pi extensions.
-- Integrate with Pi Presentable and Rex Composer.
+- Integrate with Pi Presentable.
 - Replace `pi-paster` and the message history features of `prompt-recall`.

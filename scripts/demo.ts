@@ -9,8 +9,14 @@ if (!process.stdin.isTTY || !process.stdout.isTTY) {
 }
 
 const {
-  values: {light},
-} = parseArgs({options: {light: {type: "boolean"}}});
+  values: {light, sample, presentable},
+} = parseArgs({
+  options: {
+    light: {type: "boolean"},
+    sample: {type: "boolean"},
+    presentable: {type: "boolean"},
+  },
+});
 
 const project = resolve(import.meta.dirname, "..");
 const home = realpathSync(mkdtempSync(join(tmpdir(), "pi-composer-")));
@@ -39,6 +45,16 @@ const result = spawnSync(
     "--no-approve",
     "-e",
     project,
+    ...(sample
+      ? [
+          "--no-tools",
+          "-e",
+          join(import.meta.dirname, "sample.ts"),
+          "--model",
+          "faux/faux-1",
+        ]
+      : []),
+    ...(presentable ? ["-e", join(project, "../pi-presentable")] : []),
   ],
   {
     cwd: home,
@@ -47,6 +63,10 @@ const result = spawnSync(
       HOME: home,
       PI_CODING_AGENT_DIR: agent,
       PI_OFFLINE: "1",
+      COMPOSER_DEMO: home,
+      PI_NERD_FONTS: process.env.PI_NERD_FONTS,
+      EDITOR: process.env.EDITOR,
+      VISUAL: process.env.VISUAL,
       PATH: process.env.PATH,
       TERM: process.env.TERM,
       TERM_PROGRAM: process.env.TERM_PROGRAM,

@@ -44,9 +44,10 @@ A custom input editor for Pi, loaded as an extension from `src/index.ts`.
 changing or reviewing editor behavior, layout or integration with Pi,
 Presentable or Rex. It includes review cases.
 
-Before changing editor state, submission, queue recovery or recall, read the
-[Pi integration notes](.agents/context/pi.md) for API limits and offline
-findings. For visual and implementation examples, see the
+Before changing editor input, layout, state, submission, queue recovery or
+recall, read the
+[editor architecture and Pi integration notes](.agents/context/pi.md). For
+visual and implementation examples, see the
 [extension references](.agents/context/references.md).
 
 ## Development
@@ -57,8 +58,9 @@ findings. For visual and implementation examples, see the
 | After changes  | `mise run fix` then `mise run check`   |
 | Try the editor | `mise run demo`                        |
 
-The demo starts Pi in a temporary home with only Composer and no model. See
-`.mise.toml` for all commands.
+The demo starts Pi in a temporary home with only Composer and no model. Use
+`mise run demo -- --sample` for simulated replies. Add `--presentable` to load
+`../pi-presentable` or `--light` for the light theme.
 
 **Pi packages:** Pi provides them at runtime. List those imported by `src/` as
 peer dependencies and pin exact versions for development.

@@ -1,0 +1,632 @@
+import {
+  CustomEditor,
+  type ExtensionContext,
+  type KeybindingsManager,
+} from "@earendil-works/pi-coding-agent";
+import {
+  type AutocompleteProvider,
+  type EditorTheme,
+  isKeyRelease,
+  matchesKey,
+  truncateToWidth,
+  type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+} from "@earendil-works/pi-tui";
+import {Border} from "./border.js";
+import {Completion, coordinates} from "./completion.js";
+import {Cycling} from "./cycling.js";
+import {type Draft, numbered, plain, type Snapshot} from "./draft.js";
+import {append, Editing, end} from "./editing.js";
+import {History} from "./history.js";
+import {EditingKeys, enter, pasteKey} from "./keys.js";
+import {Layout} from "./layout.js";
+import {clipboard, pastedPaths, preview} from "./media.js";
+import {Submissions} from "./message.js";
+import {Picker} from "./picker.js";
+import {clean, externalEdit, pasteText} from "./transfer.js";
+
+const START = "\u001B[200~";
+const END = "\u001B[201~";
+
+type Frame = {draft: Draft; width: number; layout: Layout};
+
+export class Composer extends CustomEditor {
+  private readonly ctx: ExtensionContext;
+  private readonly keys: KeybindingsManager;
+  private readonly editing = new Editing();
+  private readonly editingKeys = new EditingKeys();
+  private readonly border = new Border();
+  private hintTimer?: ReturnType<typeof setTimeout>;
+  private readonly menu: Completion;
+  private readonly prompts: History;
+  readonly submissions = new Submissions();
+  private cycle?: Cycling;
+  private picker?: Picker;
+  private frame?: Frame;
+  private width = 80;
+  private first = 0;
+  private top = 0;
+  private visible = 1;
+  private column?: number;
+  private alert = "";
+  private external?: ReturnType<typeof externalEdit>;
+  private outgoing?: string;
+  private retry?: {snapshot: Snapshot; text: string};
+  private pairedRead?: Snapshot;
+  private bracketed?: string;
+  private loading = false;
+  private readonly deferredKeys: string[] = [];
+  private closed = false;
+
+  constructor(
+    tui: TUI,
+    theme: EditorTheme,
+    keys: KeybindingsManager,
+    ctx: ExtensionContext,
+  ) {
+    super(tui, theme, keys, {paddingX: 0, embedWorkingStatus: true});
+    this.ctx = ctx;
+    this.keys = keys;
+    this.prompts = new History(ctx);
+    this.menu = new Completion({
+      get: () => this.editing.current,
+      apply: (snapshot) => this.change(() => this.editing.apply(snapshot)),
+      render: () => this.tui.requestRender(),
+      theme,
+      keys,
+    });
+  }
+
+  close() {
+    this.closed = true;
+    clearTimeout(this.hintTimer);
+    this.cycle?.stop();
+    this.picker?.dispose();
+    this.menu.cancel();
+  }
+
+  override setPaddingX() {
+    super.setPaddingX(0);
+  }
+
+  override setWorkingStatusIndicator(indicator: Border["indicator"]) {
+    this.border.indicator = indicator;
+  }
+
+  override setAutocompleteProvider(provider: AutocompleteProvider) {
+    this.menu.setProvider(provider);
+  }
+
+  override setAutocompleteMaxVisible(limit: number) {
+    super.setAutocompleteMaxVisible(limit);
+    this.menu.maxVisible = super.getAutocompleteMaxVisible();
+  }
+
+  override isShowingAutocomplete() {
+    // Presentable defers transcript shortcuts while the editor owns a menu.
+    return this.menu.active || !!this.picker;
+  }
+
+  override get capturesViewportInput() {
+    return this.isShowingAutocomplete();
+  }
+
+  override getText() {
+    return plain(this.editing.current.draft);
+  }
+
+  override getCursor() {
+    return coordinates(this.editing.current);
+  }
+
+  override getLines() {
+    return this.getText().split("\n");
+  }
+
+  override getExpandedText() {
+    if (this.outgoing !== undefined) return this.outgoing;
+    const current = this.editing.current;
+    // Pi restores the queue by reading the draft and writing the combined
+    // string synchronously. This also covers interruptions outside key handlers.
+    this.pairedRead = current;
+    queueMicrotask(() => {
+      this.pairedRead = undefined;
+    });
+    return plain(current.draft, true);
+  }
+
+  override setText(text: string) {
+    const value = clean(text);
+    const {current} = this.editing;
+    let draft: Draft = value ? [value] : [];
+    if (this.external) {
+      draft = this.external.read(value);
+      this.external = undefined;
+      if (draft === current.draft) return;
+    } else if (value && value === plain(current.draft, true)) {
+      return;
+    } else if (value && this.pairedRead === current) {
+      draft = this.submissions.retrieve(text, current.draft);
+      this.retry = undefined;
+    }
+    this.pairedRead = undefined;
+    if (draft.length === 0 && current.draft.length === 0) return;
+    this.change(() => this.editing.apply(end(draft)));
+  }
+
+  override insertTextAtCursor(text: string) {
+    this.change(() => this.editing.insert([clean(text)]));
+  }
+
+  override addToHistory() {
+    // Read the actual session branch, not Pi's deduplicated prompt strings.
+  }
+
+  recorded(text: string, count: number) {
+    const delivered = this.submissions.delivered(text, count);
+    if (
+      delivered
+        ? this.retry?.snapshot.draft === delivered.draft
+        : this.retry?.text === text
+    )
+      this.retry = undefined;
+    return delivered?.omitted;
+  }
+
+  restoreRejected(draft: Draft) {
+    if (this.retry?.snapshot.draft === draft) this.retry = undefined;
+    const next = append(this.editing.current.draft, draft);
+    this.change(() => this.editing.apply(end(next)));
+  }
+
+  async restoreTree(id: string) {
+    this.stopCycling();
+    const original = this.editing.current;
+    if (this.getText().trim()) return;
+    const draft = await this.prompts.entry(id)?.load();
+    if (draft && original === this.editing.current && !this.closed) {
+      this.change(() => this.editing.apply(end(draft)));
+    }
+  }
+
+  private stopCycling() {
+    this.cycle?.stop();
+    this.cycle = undefined;
+  }
+
+  private change(action: () => void | "update" | "cancel") {
+    const before = this.editing.current.draft;
+    this.alert = "";
+    this.column = undefined;
+    this.border.hover = undefined;
+    const update = action() === "update";
+    if (this.editing.current.draft !== before) {
+      this.stopCycling();
+      this.onChange?.(this.getText());
+    }
+    if (update)
+      void this.menu.update().catch((error: unknown) => this.report(error));
+    else this.menu.cancel();
+    this.tui.requestRender();
+  }
+
+  private report(error: unknown) {
+    this.alert = clean(
+      error instanceof Error ? error.message : String(error),
+    ).replaceAll("\n", " ");
+    this.tui.requestRender();
+  }
+
+  private geometry() {
+    const {draft} = this.editing.current;
+    if (this.frame?.draft !== draft || this.frame.width !== this.width) {
+      this.frame = {
+        draft,
+        width: this.width,
+        layout: new Layout(draft, this.width),
+      };
+    }
+    return this.frame.layout;
+  }
+
+  private above(width: number) {
+    const theme = this.ctx.ui.theme;
+    if (this.alert)
+      return [theme.fg("error", truncateToWidth(this.alert, width))];
+    const {draft, cursor} = this.editing.current;
+    const active = numbered(draft).find((part) => part.start === cursor);
+    if (
+      !active ||
+      typeof active.part === "string" ||
+      active.part.type !== "image"
+    )
+      return [];
+    const height = Math.max(
+      1,
+      Math.min(12, Math.floor(this.tui.terminal.rows * 0.3)),
+    );
+    return preview(active.part, active.number, width, height, theme);
+  }
+
+  override render(width: number) {
+    this.width = width;
+    const layout = this.geometry();
+    const {cursor} = this.editing.current;
+    const {row} = layout.position(cursor);
+    const max = Math.max(5, Math.floor(this.tui.terminal.rows * 0.3));
+    this.visible = Math.min(max, layout.height);
+    this.first = Math.max(
+      0,
+      row - this.visible + 1,
+      Math.min(this.first, row, layout.height - this.visible),
+    );
+    const above = this.picker
+      ? this.picker.render(width, this.focused, this.visible + 2)
+      : this.above(width);
+    this.top = above.length;
+    if (this.picker && !this.getText() && !this.border.indicator)
+      return [...above, this.renderBottomBorder(width, 0)];
+    return [
+      ...above,
+      this.border.render(
+        width,
+        this.first,
+        this.editing,
+        this.ctx.ui.theme,
+        this.borderColor,
+      ),
+      ...layout.render(
+        this.picker ? -1 : cursor,
+        this.focused,
+        this.ctx.ui.theme,
+        this.first,
+        this.visible,
+      ),
+      this.renderBottomBorder(width, layout.height - this.first - this.visible),
+      ...this.menu.render(width),
+    ];
+  }
+
+  override handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    const y = event.y - this.top;
+    if (this.picker) {
+      if (y < 0 || this.editing.current.draft.length === 0)
+        return this.picker.handleMouse(event);
+      if (event.type !== "click" || event.button !== "left") return;
+      this.picker.dispose();
+      this.picker = undefined;
+    }
+    if (y >= this.visible + 2)
+      return this.menu.handleMouse({...event, y: y - this.visible - 2});
+    const action = y === 0 ? this.border.hit(event.x) : undefined;
+    if (event.type === "move") {
+      const changed = this.border.hover !== action;
+      this.border.hover = action;
+      // Pi doesn't send a leave event when the pointer exits into the transcript.
+      clearTimeout(this.hintTimer);
+      if (action) {
+        this.hintTimer = setTimeout(() => {
+          if (!this.border.hover) return;
+          this.border.hover = undefined;
+          this.tui.requestRender();
+        }, 2000);
+      }
+      return {handled: true, render: changed};
+    }
+    if (event.type !== "click" || event.button !== "left" || this.loading)
+      return;
+    if (action) this.button(action);
+    else if (y > 0 && y <= this.visible) {
+      const cursor = this.geometry().offset(this.first + y - 1, event.x);
+      this.change(() => this.editing.move(cursor));
+    }
+    return {handled: true, focus: true};
+  }
+
+  private button(action: "stash" | "restore" | "undo") {
+    this.change(() => {
+      if (action === "undo") this.editing.undoEdit();
+      else this.editing.toggleStash();
+    });
+  }
+
+  private async browse(older: boolean, project = false) {
+    if (this.cycle?.project !== project) {
+      if (!older) return;
+      this.stopCycling();
+      this.cycle = new Cycling(
+        this.prompts,
+        this.editing.current,
+        project,
+        this.ctx.isIdle() ? this.retry?.snapshot : undefined,
+      );
+    }
+    const cycle = this.cycle;
+    this.menu.cancel();
+    const s = await cycle.step(older);
+    if (!s || this.cycle !== cycle) return;
+    if (cycle.finished) this.cycle = undefined;
+    this.editing.browse(s, cycle.original);
+    this.onChange?.(this.getText());
+    this.tui.requestRender();
+  }
+
+  private search() {
+    this.menu.cancel();
+    this.stopCycling();
+    this.border.hover = undefined;
+    const {draft} = this.editing.current;
+    this.picker = new Picker(
+      this.tui,
+      this.ctx.ui.theme,
+      this.prompts,
+      draft.length > 0,
+      this.keys,
+      (result) => {
+        this.picker?.dispose();
+        this.picker = undefined;
+        this.tui.requestRender();
+        if (!result || this.closed) return;
+        if (draft !== this.editing.current.draft) {
+          this.report("Draft changed. Reopen history to choose a message.");
+          return;
+        }
+        const next = result.replace
+          ? result.draft
+          : append(draft, result.draft);
+        this.change(() => this.editing.apply(end(next)));
+      },
+    );
+  }
+
+  private vertical(direction: number, page: boolean) {
+    const layout = this.geometry();
+    const {cursor} = this.editing.current;
+    const {row, column} = layout.position(cursor);
+    const older = direction < 0;
+    const edge = older ? row === 0 : row === layout.height - 1;
+    if (!page && edge) {
+      if (this.cycle || (older && cursor === 0)) {
+        void this.browse(older, this.cycle?.project).catch((error: unknown) =>
+          this.report(error),
+        );
+      } else {
+        this.change(() =>
+          this.editing.move(this.editing.boundary("line", older)),
+        );
+      }
+      return;
+    }
+    const goal = this.column ?? column;
+    const target = row + direction * (page ? this.visible : 1);
+    this.change(() => this.editing.move(layout.offset(target, goal)));
+    this.column = goal;
+  }
+
+  private send(text: string, follow: boolean) {
+    if (!text || !this.onSubmit) return;
+    const handler = follow
+      ? this.actionHandlers.get("app.message.followUp")
+      : undefined;
+    // Pi's callback does not report a failed preflight (e.g. no model).
+    // Keep the last unrecorded submission reachable via session history.
+    const snapshot = this.editing.current;
+    if (!text.startsWith("!") && !/^\/[\w:-]+(?:\s|$)/u.test(text)) {
+      this.retry = {snapshot, text: plain(snapshot.draft, true).trim()};
+    }
+    this.change(() => this.editing.reset());
+    if (handler) {
+      this.outgoing = text;
+      try {
+        handler();
+      } finally {
+        this.outgoing = undefined;
+      }
+    } else this.onSubmit(text);
+  }
+
+  private submit(follow: boolean) {
+    if (this.disableSubmit) return;
+    const original = this.editing.current;
+    const {draft} = original;
+    const missing = numbered(draft).find(
+      ({part}) => typeof part !== "string" && part.type === "missing",
+    );
+    if (missing) {
+      this.report(
+        `Remove or replace missing image ${missing.number} before sending.`,
+      );
+      return;
+    }
+    const text = plain(draft, true).trim();
+    if (
+      draft.every((part) => typeof part === "string" || part.type !== "image")
+    ) {
+      this.send(text, follow);
+      return;
+    }
+    if (text.startsWith("!") || /^\/[\w:-]+(?:\s|$)/u.test(text)) {
+      this.report("Send images in a message, not a shell or slash command.");
+      return;
+    }
+    this.serialize(async () => {
+      const message = await this.submissions.prepare(draft);
+      if (this.editing.current !== original)
+        throw new Error("Draft changed. Review it before sending.");
+      if (!this.closed) this.send(message, follow);
+    });
+  }
+
+  private serialize(run: () => Promise<void>) {
+    this.loading = true;
+    this.menu.cancel();
+    this.stopCycling();
+    void run().then(
+      () => this.resume(),
+      (error: unknown) => {
+        this.resume(true);
+        this.report(error);
+      },
+    );
+  }
+
+  private resume(failed = false) {
+    this.loading = false;
+    if (this.closed) return;
+    const pending = this.deferredKeys.splice(0);
+    for (const key of pending) {
+      if (
+        failed &&
+        (this.keys.matches(key, "tui.input.submit") ||
+          this.keys.matches(key, "app.message.followUp"))
+      )
+        continue;
+      this.handleInput(key);
+    }
+    this.tui.requestRender();
+  }
+
+  private paste(text?: string) {
+    const original = this.editing.current;
+    this.serialize(async () => {
+      const cwd = this.ctx.cwd;
+      const result =
+        text === undefined
+          ? await clipboard(cwd)
+          : {text, draft: await pastedPaths(text, cwd)};
+      if (!result) throw new Error("Clipboard is empty.");
+      if (this.closed) return;
+      if (this.editing.current !== original)
+        throw new Error("Draft changed. Paste again.");
+      this.change(() => this.editing.paste(clean(result.text), result.draft));
+    });
+  }
+
+  private collect(data: string) {
+    const start = data.indexOf(START);
+    if (this.bracketed === undefined) {
+      if (start < 0) return false;
+      this.bracketed = data.slice(start + START.length);
+    } else if (this.keys.matches(data, "app.clear")) {
+      this.bracketed = undefined;
+      return true;
+    } else this.bracketed += data;
+    const at = this.bracketed.indexOf(END);
+    if (at < 0) return true;
+    const text = pasteText(this.bracketed.slice(0, at));
+    const trailing = this.bracketed.slice(at + END.length);
+    this.bracketed = undefined;
+    if (text) this.paste(text);
+    if (trailing) this.handleInput(trailing);
+    return true;
+  }
+
+  override handleInput(data: string) {
+    if (this.closed || isKeyRelease(data)) return;
+    if (this.picker) {
+      this.picker.handleInput(data);
+      return;
+    }
+    if (this.loading) {
+      this.deferredKeys.push(data);
+      return;
+    }
+    this.external = undefined;
+    this.alert = "";
+    if (this.collect(data)) return;
+    this.editing.dismiss();
+    if (this.onExtensionShortcut?.(data)) return;
+    const menu = this.menu.handleInput(data);
+    if (menu === "handled") return;
+    const follow = this.keys.matches(data, "app.message.followUp");
+    if (menu === "submit" || follow) {
+      this.submit(follow);
+      return;
+    }
+    if (this.historyKey(data) || this.appKey(data)) return;
+    this.editKey(data);
+  }
+
+  private historyKey(data: string) {
+    const matches = (binding: Parameters<KeybindingsManager["matches"]>[1]) =>
+      this.keys.matches(data, binding);
+    if (
+      matches("tui.editor.historyPrevious") ||
+      matches("tui.editor.historyNext")
+    ) {
+      void this.browse(matches("tui.editor.historyPrevious")).catch(
+        (error: unknown) => this.report(error),
+      );
+      return true;
+    }
+    const up = matchesKey(data, "ctrl+up");
+    if (!up && !matchesKey(data, "ctrl+down")) return false;
+    if (
+      matches("tui.altScreen.previousPrompt") ||
+      matches("tui.altScreen.nextPrompt")
+    )
+      return false;
+    void this.browse(up, true).catch((error: unknown) => this.report(error));
+    return true;
+  }
+
+  private appKey(data: string) {
+    if (pasteKey(data, this.keys)) {
+      this.paste();
+      return true;
+    }
+    if (this.keys.matches(data, "app.interrupt")) {
+      const interrupt =
+        this.onEscape ?? this.actionHandlers.get("app.interrupt");
+      interrupt?.();
+      return true;
+    }
+    if (this.keys.matches(data, "app.exit") && !this.getText()) {
+      const exit = this.onCtrlD ?? this.actionHandlers.get("app.exit");
+      exit?.();
+      return true;
+    }
+    for (const [key, handler] of this.actionHandlers) {
+      if (key === "app.exit" || !this.keys.matches(data, key)) continue;
+      if (key === "app.editor.external") {
+        this.external = externalEdit(this.editing.current.draft);
+        this.outgoing = this.external.text;
+      }
+      const before = this.getText();
+      try {
+        handler();
+      } finally {
+        this.outgoing = undefined;
+      }
+      if (key === "app.clear" && before && !this.getText())
+        this.editing.cleared = true;
+      return true;
+    }
+    if (matchesKey(data, "alt+s")) this.button("stash");
+    else if (matchesKey(data, "alt+h")) this.search();
+    else return false;
+    return true;
+  }
+
+  private editKey(data: string) {
+    const keys = this.keys;
+    if (keys.matches(data, "tui.input.tab")) {
+      void this.menu.update(true).catch((error: unknown) => this.report(error));
+      return;
+    }
+    const action = enter(data, keys, this.editing);
+    if (action === "submit") this.submit(false);
+    else if (action === "newline")
+      this.change(() => this.editing.insert(["\n"]));
+    else if (keys.matches(data, "tui.editor.cursorUp"))
+      this.vertical(-1, false);
+    else if (keys.matches(data, "tui.editor.cursorDown"))
+      this.vertical(1, false);
+    else if (keys.matches(data, "tui.editor.pageUp")) this.vertical(-1, true);
+    else if (keys.matches(data, "tui.editor.pageDown")) this.vertical(1, true);
+    else {
+      this.change(() => this.editingKeys.handle(data, keys, this.editing));
+    }
+  }
+}

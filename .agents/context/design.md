@@ -45,15 +45,15 @@ Here is the failing run: [paste #1 +42 lines]
 
 ### Top-right actions · Stash, restore and undo clear
 
-Keep Stash and Restore in the same spot, four cells from the right edge. Undo
-clear sits four cells to their left, even when it appears alone. Each target
-includes the blank cell on either side of its icon. Fill unused space with the
-rule. Keep all actions available by keyboard.
+Place a lone action four cells from the right edge. When both actions appear,
+keep Restore on the right and add Undo clear four cells to its left. Each target
+includes the blank cell on either side of its icon. Keep all actions available
+by keyboard.
 
 ```text
 Writing                 ───────────── ↧ ──
 Draft stashed           ───────────── ↥ ──
-Cleared                 ───────── ↶ ──────
+Cleared                 ───────────── ↶ ──
 Cleared with a stash    ───────── ↶ ─ ↥ ──
 ```
 
@@ -71,8 +71,9 @@ Cleared with a stash    ───────── ↶ ─ ↥ ──
   memory for this session. Keep the cursor, collapsed pastes and images.
 - **Restore:** While a draft is stashed, the same button restores it. Return to
   the saved cursor in an empty editor. Otherwise append a new paragraph at the
-  end, as in recall. Consume the stash only on success. One Undo restores both
-  the previous draft and the stash. Sending a message never triggers restore.
+  end without moving the current cursor. Consume the stash only on success. One
+  Undo restores both the previous draft and the stash. Sending a message never
+  triggers restore.
 - **Undo clear:** Show a separate button only after Pi's clear shortcut
   (`Ctrl+C` by default) actually clears a nonempty draft. Restore the whole
   draft in one step. Hide the button when editing resumes. Keep normal keyboard
@@ -87,7 +88,9 @@ must not trigger Undo clear.
 Use **bold text on a subtle fill** for the whole chip, including its brackets.
 Use theme colors. Add no padding or decorative characters. Leave lookalikes that
 the user typed or pasted in ordinary text. When the cursor lands on a chip, swap
-foreground and background across the whole label to mark it as one unit.
+foreground and background across the whole label to mark it as one unit. Between
+adjacent chips, draw the cursor in a one-cell gap instead. The gap is clickable
+but adds no space to the message.
 
 ### Long pastes
 
@@ -197,8 +200,9 @@ An agent may have the path but no access to the parent conversation.
   private temporary file on submission. Let the OS clean it up. Recall must
   still work after the file disappears.
 
-Generate the numbered list of paths once per submission. Never add it to the
-editable draft.
+Generate the numbered list of paths once per submission. Keep it and Pi's
+coordinate mapping note in the saved message and model context. Hide both in the
+rendered conversation and the editable draft. Preserve warnings.
 
 **If preparation fails**, explain why and keep the draft. **If Pi later omits an
 image**, report the omission.
@@ -264,15 +268,22 @@ offer to search All. Never widen the search automatically.
 
 ### Browse and preview
 
+Dock History directly above the draft. Share the editor's rule, show only the
+search cursor and size the panel to its content. Keep the search field steady as
+results narrow. Omit the empty draft when there's nothing to show.
+
 ```text
-History  release▏                                      Tab  Project   All
-─────────────────────────────────────────────────────────────────────────
-2 of 12                         │ studio · 2h ago                 1 image
-  18m  Draft release notes      │
-›  2h  Did the release improve… │ Did the release improve load times?
-   4h  Compare release builds   │ Compare both weeks in [Image 1].
-─────────────────────────────────────────────────────────────────────────
-Enter Append   Ctrl+R Replace   Ctrl+X Copy                     Esc Close
+── History ─────────────────────────────────────────── Tab  Project   All ──
+  release▏                                                           2 of 12
+────────────────────────────────────────────────────────────────────────────
+   18m  Draft release notes       │ Did the release improve load times?
+ ›  2h  Did the release…    1 img │ Compare both weeks in [Image 1].
+    4h  Compare release builds    │
+────────────────────────────────────────────────────────────────────────────
+  Enter Append   Ctrl+R Replace   Ctrl+X Copy                    Esc Close
+────────────────────────────────────────────────────────────────────────────
+Compare the results.
+────────────────────────────────────────────────────────────────────────────
 ```
 
 - **Wide:** List results on the left and preview the selection on the right.

@@ -1,8 +1,72 @@
 # Pi 1.10.0 · Editor and delivery boundaries
 
-The [editor design](design.md) describes the intended behavior. These are
-constraints in the installed Pi packages. Source references are relative to
-`node_modules/@earendil-works/`. Recheck them when upgrading Pi.
+The [editor design](design.md) describes the intended behavior. This guide
+records the architecture and the Pi constraints behind it. Source references are
+relative to `node_modules/@earendil-works/`. Recheck them when upgrading Pi.
+
+## Editor architecture
+
+```text
+Pi actions and callbacks ⇄ Composer editor ⇄ Draft and Undo
+                                │                 │
+                                └── Layout ◀──────┘
+                                     Rows, cursor and click targets
+```
+
+**Draft.** Keep one ordered sequence of text, collapsed pastes, images and
+missing images. Store the content, not the display labels. Derive numbers in
+reading order. A cursor can sit between text graphemes (whole characters such as
+`👩‍💻`) or on either side of a chip, never inside one. Replace a range of this
+sequence for typing, deletion, completion, paste, restore and recall. Undo
+restores the draft, cursor and any stash change together. Share immutable image
+data across snapshots.
+
+**Layout.** Map draft positions to terminal cells once per layout. Use that map
+for wrapping, vertical movement, rendering and clicks. A single placeholder
+character in Pi's buffer would occupy fewer cells than its rendered label, so
+clicks and movement would disagree with the screen. Pi's own segmentation,
+layout, cursor setter and undo stack are private. Native Undo tracks pastes but
+not images or the stash. In a probe, a literal copy of `[paste #1 +12 lines]`
+expanded along with the real paste. See
+`pi-tui/dist/components/editor.d.ts:33–146` and
+`pi-tui/dist/components/editor.js:492–550,883–918,1755–1769`.
+
+**Editor.** Extend `CustomEditor` for Pi's app callbacks, border hooks, embedded
+working status and Presentable's focus checks. Route configured keys to Pi's
+handlers or to draft edits. Preserve Pi's shortcut priority. Read handlers at
+use time because Pi installs them after construction. Passing unhandled editing
+keys to `super.handleInput()` would edit a second buffer. See
+`pi-coding-agent/dist/modes/interactive/components/custom-editor.js:62–132` and
+`pi-coding-agent/dist/modes/interactive/interactive-mode.js:2401–2452`.
+
+**Autocomplete.** Use Pi's provider and `SelectList`. Give the provider plain
+lines and cursor coordinates. Apply a result only to the draft and cursor it
+came from, and only when the change maps to an unambiguous text edit. Report
+menu visibility through `isShowingAutocomplete()` and `capturesViewportInput` so
+Presentable and fullscreen navigation defer to the menu. See
+`pi-tui/dist/autocomplete.d.ts:17–29` and `pi-tui/dist/tui-alt-screen.js:486`.
+
+## Text handoffs
+
+- **Editor reads:** `getText()` exposes unstyled labels. `getExpandedText()`
+  expands real pastes. Keep generated paths out of ordinary reads. Treat
+  incoming text as literal unless a known handoff identifies the original
+  attachments.
+- **Submit:** Prepare a snapshot for both Enter and follow-up before clearing
+  anything. Pass it through Pi's normal submit or follow-up handler. Only the
+  submission gets numbered paths. Use `input` to supply the matching image
+  blocks. Native Enter clears the editor and undo stack before `onSubmit`, while
+  follow-up reads expanded text and clears separately. An `input` hook alone is
+  too late to preserve a draft on preparation failure. See
+  `pi-tui/dist/components/editor.js:1121–1134` and
+  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:3894–3923`.
+- **External editor:** Pi passes expanded text out and writes back a string.
+  Preserve image identity for this edit separately from the visible numbers. See
+  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:4010–4030`.
+- **Omitted images:** Given an unsupported image then a valid PNG, Pi's
+  normalizer kept only the second and returned an unnumbered omission note.
+  Never pair surviving blocks with earlier chips by position after an omission.
+  See `pi-coding-agent/dist/core/agent-session.js:1710–1727,1967–1980`.
 
 ## Attachment recovery from Pi's queue
 
@@ -81,29 +145,6 @@ See
 and
 `pi-coding-agent/dist/modes/interactive/interactive-mode.js:3017–3027,3062–3064`.
 
-## Editor handoffs
-
-- **Native controls:** `CustomEditor` supports Pi's shortcuts, autocomplete and
-  border hooks. Opt into `embedWorkingStatus`. Pi wires the app actions
-  **after** constructing the editor and overwrites matching map entries. See
-  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:2401–2452`.
-- **Draft identity:** Pi's segmentation, undo and paste maps are private. Native
-  undo knows the cursor and collapsed pastes, not Composer's images or stash. In
-  the probe, inserting a literal copy of a live `[paste #1 +12 lines]` made both
-  expand. Labels can't serve as the draft's source of truth. See
-  `pi-tui/dist/components/editor.d.ts:33–80,100–146,221–222` and
-  `pi-tui/dist/components/editor.js:883–918,1755–1769`.
-- **Submit:** Native Enter expands pastes and clears the editor and undo stack
-  before `onSubmit`. Follow-up reads expanded text and clears separately.
-  External editing also returns a string. An `input` hook alone is too late to
-  preserve a draft on preparation failure. See
-  `pi-tui/dist/components/editor.js:1121–1134` and
-  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:3894–3923,4010–4036`.
-- **Omitted images:** Given an unsupported image then a valid PNG, Pi's
-  normalizer kept only the second and returned an unnumbered omission note.
-  Never pair surviving blocks with earlier chips by position after an omission.
-  See `pi-coding-agent/dist/core/agent-session.js:1710–1727,1967–1980`.
-
 ## History and navigation
 
 - **`/tree`:** In a probe with identical sibling captions, the two
@@ -122,6 +163,7 @@ and
   initialize empty files or rewrite older formats. Directory-based listing is
   not checkout-wide search. See
   `pi-coding-agent/dist/core/session-manager.js:687–705,739–745,1367–1386,1495–1536`.
-- **Picker:** Closing a non-overlay `ui.custom` restores expanded text with
-  `setText`, losing draft state. Overlay close avoids that write. See
+- **Picker:** Render History in the editor. A centered overlay floats over the
+  transcript, and closing a non-overlay `ui.custom` restores expanded text with
+  `setText`, losing draft state. See
   `pi-coding-agent/dist/modes/interactive/interactive-mode.js:2489–2540`.
