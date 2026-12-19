@@ -13,7 +13,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import {type Draft, numbered} from "./draft.js";
-import type {History, Prompt} from "./history.js";
+import {type History, newest, type Prompt} from "./history.js";
 import {Layout} from "./layout.js";
 import {copyDraft, preview} from "./media.js";
 import type {Selection, Surface} from "./selection.js";
@@ -66,7 +66,7 @@ export class Picker {
   private all = false;
   private scan = new AbortController();
   private status = "";
-  private prompts: Prompt[] = [];
+  private readonly prompts = new Map<string, Prompt>();
   private pattern?: RegExp;
   private hits: Hit[] = [];
   private index = 0;
@@ -109,15 +109,30 @@ export class Picker {
     const {signal} = this.scan;
     this.all = all;
     this.status = "Searching…";
-    this.prompts = [];
+    this.prompts.clear();
     this.filter();
     try {
-      for await (const batch of this.history.list(all, signal)) {
+      for await (const batch of this.history.list(
+        all ? "all" : "project",
+        signal,
+      )) {
         if (signal.aborted) return;
         const previous = this.hits[this.index];
-        this.prompts.push(...batch);
-        this.add(batch);
-        const index = this.pinned && previous ? this.hits.indexOf(previous) : 0;
+        const size = this.prompts.size;
+        const updates = newest(this.prompts, batch);
+        if (updates.length === 0) continue;
+        if (this.prompts.size < size + updates.length) {
+          this.hits = this.hits.filter(
+            ({prompt}) => this.prompts.get(prompt.key) === prompt,
+          );
+        }
+        this.add(updates);
+        const index =
+          this.pinned && previous
+            ? this.hits.findIndex(
+                ({prompt}) => prompt.key === previous.prompt.key,
+              )
+            : 0;
         if (previous === this.hits[index]) this.index = index;
         else this.select(index);
         this.tui.requestRender();
@@ -129,7 +144,7 @@ export class Picker {
     if (!signal.aborted) this.tui.requestRender();
   }
 
-  private add(batch: Prompt[]) {
+  private add(batch: Iterable<Prompt>) {
     for (const prompt of batch) {
       const match = this.pattern?.exec(prompt.text);
       if (match === null) continue;
@@ -145,7 +160,7 @@ export class Picker {
       ? new RegExp(query.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "iu")
       : undefined;
     this.hits = [];
-    this.add(this.prompts);
+    this.add(this.prompts.values());
     this.pinned = false;
     this.select(0);
   }
@@ -316,12 +331,13 @@ export class Picker {
         run: () => this.apply("append"),
       },
     ];
-    if (this.hasDraft)
+    if (this.hasDraft) {
       actions.push({
         key: "Ctrl+R",
         label: "Replace",
         run: () => this.apply("replace"),
       });
+    }
     actions.push(
       {
         key:
@@ -347,8 +363,9 @@ export class Picker {
       const shortcut =
         compact || !action.key ? "" : this.theme.fg("accent", action.key) + " ";
       const label = shortcut + this.theme.fg("muted", action.label);
-      if (action.label === "Close")
+      if (action.label === "Close") {
         line = fit(line, Math.max(0, width - visibleWidth(label) + 2));
+      }
       line += this.button(row, visibleWidth(line), label, action.run) + gap;
     }
     return line.trimEnd();
@@ -389,10 +406,11 @@ export class Picker {
     const {layout} = this.wrapped;
     const images: string[][] = [];
     for (const {part, number} of numbered(this.draft ?? [])) {
-      if (typeof part !== "string" && part.type === "image")
+      if (typeof part !== "string" && part.type === "image") {
         images.push(
           preview(part, number, width, Math.ceil(height / 2), this.theme),
         );
+      }
     }
     const total = images.reduce(
       (sum, block) => sum + block.length,
@@ -463,8 +481,9 @@ export class Picker {
     }
     // Keep the search field still while filtering without filling a tall terminal.
     this.bodyHeight = Math.max(this.bodyHeight, lines.length - start);
-    while (lines.length < start + Math.min(this.bodyHeight, body))
+    while (lines.length < start + Math.min(this.bodyHeight, body)) {
       lines.push("");
+    }
     if (rules) lines.push(rule);
     lines.push(
       truncateToWidth(this.footer(lines.length, Math.max(1, width - 4)), width),
@@ -507,8 +526,9 @@ export class Picker {
       h,
       Math.max(3, list.length, detail.length, this.bodyHeight),
     );
-    for (let i = 0; i < n; i++)
+    for (let i = 0; i < n; i++) {
       lines.push((list[i] ?? empty) + divider + (detail[i] ?? ""));
+    }
     return lines;
   }
 }

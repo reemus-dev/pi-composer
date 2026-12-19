@@ -74,7 +74,7 @@ export class Composer extends CustomEditor {
     this.selection = new Selection(tui);
     this.submissions = new Submissions(commands);
     this.keys = keys;
-    this.prompts = new History(ctx);
+    this.prompts = new History(ctx, this.submissions);
     this.menu = new Completion({
       get: () => this.editing.current,
       apply: (snapshot) => this.change(() => this.editing.apply(snapshot)),
@@ -172,12 +172,12 @@ export class Composer extends CustomEditor {
   recorded(text: string, count: number) {
     const delivered = this.submissions.delivered(text, count);
     if (
-      delivered
-        ? this.retry?.snapshot.draft === delivered.draft
-        : this.retry?.text === text
-    )
+      this.retry?.text === text ||
+      (delivered && this.retry?.snapshot.draft === delivered.draft)
+    ) {
       this.retry = undefined;
-    return delivered?.omitted;
+    }
+    return delivered;
   }
 
   restoreRejected(draft: Draft) {
@@ -212,9 +212,9 @@ export class Composer extends CustomEditor {
       this.stopCycling();
       this.onChange?.(this.getText());
     }
-    if (update)
+    if (update) {
       void this.menu.update().catch((error: unknown) => this.report(error));
-    else this.menu.cancel();
+    } else this.menu.cancel();
     this.tui.requestRender();
   }
 
@@ -239,8 +239,9 @@ export class Composer extends CustomEditor {
 
   private above(width: number) {
     const theme = this.ctx.ui.theme;
-    if (this.alert)
+    if (this.alert) {
       return [theme.fg("error", truncateToWidth(this.alert, width))];
+    }
     const {draft, cursor, selected} = this.editing.current;
     if (!selected) return [];
     const active = numbered(draft).find((part) => part.start === cursor);
@@ -248,8 +249,9 @@ export class Composer extends CustomEditor {
       !active ||
       typeof active.part === "string" ||
       active.part.type !== "image"
-    )
+    ) {
       return [];
+    }
     const height = Math.max(
       1,
       Math.min(12, Math.floor(this.tui.terminal.rows * 0.3)),
@@ -308,14 +310,16 @@ export class Composer extends CustomEditor {
     const selection = this.selection.handleMouse(event);
     if (selection) return selection;
     if (this.picker) {
-      if (y < 0 || this.editing.current.draft.length === 0)
+      if (y < 0 || this.editing.current.draft.length === 0) {
         return this.picker.handleMouse(event);
+      }
       if (event.type !== "click" || event.button !== "left") return;
       this.picker.dispose();
       this.picker = undefined;
     }
-    if (y >= this.visible + 2)
+    if (y >= this.visible + 2) {
       return this.menu.handleMouse({...event, y: y - this.visible - 2});
+    }
     const action = y === 0 ? this.border.hit(event.x) : undefined;
     if (event.type === "move") {
       const changed = this.border.hover !== action;
@@ -331,14 +335,27 @@ export class Composer extends CustomEditor {
       }
       return {handled: true, render: changed};
     }
-    if (event.type !== "click" || event.button !== "left" || this.loading)
+    if (event.type !== "click" || event.button !== "left" || this.loading) {
       return;
-    if (action) this.button(action);
-    else if (y > 0 && y <= this.visible) {
-      const cursor = this.geometry().offset(this.first + y - 1, event.x);
-      this.change(() => this.editing.move(cursor));
     }
+    if (action) this.button(action);
+    else if (y > 0 && y <= this.visible) this.clickDraft(event.x, y - 1);
     return {handled: true, focus: true};
+  }
+
+  private clickDraft(column: number, visibleRow: number) {
+    const layout = this.geometry();
+    const row = this.first + visibleRow;
+    const cursor = layout.offset(row, column);
+    const margin = Math.min(2, Math.floor(this.visible / 3));
+    if (
+      (visibleRow < margin && this.first > 0) ||
+      (visibleRow >= this.visible - margin &&
+        this.first + this.visible < layout.height)
+    ) {
+      this.first = row - Math.floor(this.visible / 2);
+    }
+    this.change(() => this.editing.move(cursor));
   }
 
   private button(action: "stash" | "restore" | "undo") {
@@ -348,14 +365,14 @@ export class Composer extends CustomEditor {
     });
   }
 
-  private async browse(older: boolean, project = false) {
-    if (this.cycle?.project !== project) {
+  private async browse(older: boolean, directory = false) {
+    if (this.cycle?.directory !== directory) {
       if (!older) return;
       this.stopCycling();
       this.cycle = new Cycling(
         this.prompts,
         this.editing.current,
-        project,
+        directory,
         this.ctx.isIdle() ? this.retry?.snapshot : undefined,
       );
     }
@@ -406,7 +423,7 @@ export class Composer extends CustomEditor {
     const edge = older ? row === 0 : row === layout.height - 1;
     if (!page && edge) {
       if (this.cycle || (older && cursor === 0)) {
-        void this.browse(older, this.cycle?.project).catch((error: unknown) =>
+        void this.browse(older, this.cycle?.directory).catch((error: unknown) =>
           this.report(error),
         );
       } else {
@@ -469,10 +486,12 @@ export class Composer extends CustomEditor {
       this.send(text, follow);
       return;
     }
+    this.stopCycling();
     this.serialize(async () => {
       const message = await this.submissions.prepare(draft);
-      if (this.editing.current !== original)
+      if (this.editing.current !== original) {
         throw new Error("Draft changed. Review it before sending.");
+      }
       if (!this.closed) this.send(message, follow);
     });
   }
@@ -480,7 +499,6 @@ export class Composer extends CustomEditor {
   private serialize(run: () => Promise<void>) {
     this.loading = true;
     this.menu.cancel();
-    this.stopCycling();
     void run().then(
       () => this.resume(),
       (error: unknown) => {
@@ -499,14 +517,16 @@ export class Composer extends CustomEditor {
         failed &&
         (this.keys.matches(key, "tui.input.submit") ||
           this.keys.matches(key, "app.message.followUp"))
-      )
+      ) {
         continue;
+      }
       this.handleInput(key);
     }
     this.tui.requestRender();
   }
 
   private paste(text?: string) {
+    this.stopCycling();
     const original = this.editing.current;
     this.serialize(async () => {
       const cwd = this.ctx.cwd;
@@ -514,8 +534,9 @@ export class Composer extends CustomEditor {
         text === undefined ? await clipboard(cwd) : await pastedText(text, cwd);
       if (!result) throw new Error("Clipboard is empty.");
       if (this.closed) return;
-      if (this.editing.current !== original)
+      if (this.editing.current !== original) {
         throw new Error("Draft changed. Paste again.");
+      }
       this.change(() => this.editing.paste(clean(result.text), result.draft));
     });
   }
@@ -595,9 +616,11 @@ export class Composer extends CustomEditor {
     if (
       matches("tui.altScreen.previousPrompt") ||
       matches("tui.altScreen.nextPrompt")
-    )
+    ) {
       return false;
-    void this.browse(up, true).catch((error: unknown) => this.report(error));
+    }
+    // Apply typing and Enter to the recalled draft, even on a cold scan.
+    this.serialize(() => this.browse(up, true));
     return true;
   }
 
@@ -625,8 +648,9 @@ export class Composer extends CustomEditor {
       } finally {
         this.outgoing = undefined;
       }
-      if (key === "app.clear" && before && !this.getText())
+      if (key === "app.clear" && before && !this.getText()) {
         this.editing.cleared = true;
+      }
       return true;
     }
     if (matchesKey(data, "alt+s")) this.button("stash");
@@ -643,13 +667,13 @@ export class Composer extends CustomEditor {
     }
     const action = enter(data, keys, this.editing);
     if (action === "submit") this.submit(false);
-    else if (action === "newline")
+    else if (action === "newline") {
       this.change(() => this.editing.insert(["\n"]));
-    else if (keys.matches(data, "tui.editor.cursorUp"))
+    } else if (keys.matches(data, "tui.editor.cursorUp")) {
       this.vertical(-1, false);
-    else if (keys.matches(data, "tui.editor.cursorDown"))
+    } else if (keys.matches(data, "tui.editor.cursorDown")) {
       this.vertical(1, false);
-    else if (keys.matches(data, "tui.editor.pageUp")) this.vertical(-1, true);
+    } else if (keys.matches(data, "tui.editor.pageUp")) this.vertical(-1, true);
     else if (keys.matches(data, "tui.editor.pageDown")) this.vertical(1, true);
     else {
       this.change(() => this.editingKeys.handle(data, keys, this.editing));

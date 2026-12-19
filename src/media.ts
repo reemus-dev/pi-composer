@@ -58,8 +58,9 @@ async function parsePaths(text: string, cwd: string) {
         !isAbsolute(name) &&
         !/^(?:~|\.\.?)\//u.test(name) &&
         !/\.[\w-]+$/u.test(name)
-      )
+      ) {
         return;
+      }
       files.push({
         path: localPath(cwd, name),
         start: offset + at,
@@ -84,15 +85,17 @@ async function capture(
       if (!info.isFile()) continue;
       const mimeType = await detectSupportedImageMimeTypeFromFile(path);
       if (!mimeType) {
-        if (IMAGE_NAME.test(path))
+        if (IMAGE_NAME.test(path)) {
           throw new TypeError("Unsupported image format");
+        }
         // An executable followed by a path looks like a command, not a drop.
         if (
           start === 0 &&
           (info.mode & 0o111) !== 0 &&
           /[ \t]/u.test(text.charAt(end))
-        )
+        ) {
           return;
+        }
         continue;
       }
       const data = await readFile(path, "base64");
@@ -120,8 +123,9 @@ export async function pastedPaths(
   if (
     !/\.(?:png|jpe?g|webp|gif|bmp)(?=['"\s]|$)/iu.test(text) &&
     !isAbsolute(text.trimStart())
-  )
+  ) {
     return;
+  }
   const files = await parsePaths(text, cwd);
   if (files) return capture(text, files);
 }
@@ -231,8 +235,9 @@ async function waylandClipboard(): Promise<NativeClipboard | undefined> {
         ?.toString()
         .split(/\r?\n/u)
         .filter(Boolean);
-      if (urls?.every((url) => url.startsWith("file://")))
+      if (urls?.every((url) => url.startsWith("file://"))) {
         return urls.map((url) => fileURLToPath(url));
+      }
       return null;
     },
     async getImage() {
@@ -247,13 +252,15 @@ async function waylandClipboard(): Promise<NativeClipboard | undefined> {
 
 async function pixels(bytes: Uint8Array): Promise<Picture> {
   const data = Buffer.from(bytes).toString("base64");
-  if (data.startsWith("iVBORw0KGgo"))
+  if (data.startsWith("iVBORw0KGgo")) {
     return {type: "image", data, mimeType: "image/png"};
+  }
   const png = await convertToPng(data, "application/octet-stream");
-  if (!png)
+  if (!png) {
     throw new TypeError(
       "Cannot read clipboard image. Save it as a PNG and paste its path.",
     );
+  }
   return {type: "image", ...png};
 }
 
@@ -287,8 +294,9 @@ export async function clipboard(
     return {text: "", draft: [await pixels(bytes)]};
   }
   let text = await native?.getText().catch(unavailable);
-  if (text === undefined && process.platform === "darwin")
+  if (text === undefined && process.platform === "darwin") {
     text = (await pasteCommand("pbpaste"))?.toString();
+  }
   if (text === undefined) unavailable();
   if (text) return pastedText(text, cwd);
 }

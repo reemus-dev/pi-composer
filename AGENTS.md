@@ -32,6 +32,8 @@ A custom input editor for Pi, loaded as an extension from `src/index.ts`.
   Deliver a great editing experience without requiring other extensions. When
   installed together, they should feel like parts of one application.
 
+Keep `README.md` features current: concise bullets grouped by user task.
+
 ## Design
 
 | Component   | Owns                              |

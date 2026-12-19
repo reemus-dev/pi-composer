@@ -1,12 +1,13 @@
 import type {Snapshot} from "./draft.js";
 import {end} from "./editing.js";
-import type {History, Prompt} from "./history.js";
+import {type History, newest, type Prompt} from "./history.js";
 
-async function projectPrompts(history: History, signal: AbortSignal) {
-  const messages: Prompt[] = [];
-  for await (const batch of history.list(false, signal))
-    messages.push(...batch);
-  return messages.toSorted((a, b) => b.time - a.time);
+async function directoryPrompts(history: History, signal: AbortSignal) {
+  const messages = new Map<string, Prompt>();
+  for await (const batch of history.list("directory", signal)) {
+    newest(messages, batch);
+  }
+  return [...messages.values()].toSorted((a, b) => b.time - a.time);
 }
 
 export class Cycling {
@@ -14,18 +15,18 @@ export class Cycling {
   private readonly entries: Promise<Pick<Prompt, "load">[]>;
   readonly original: Snapshot;
   private index = -1;
-  readonly project: boolean;
+  readonly directory: boolean;
 
   constructor(
     history: History,
     snapshot: Snapshot,
-    project: boolean,
+    directory: boolean,
     retry?: Snapshot,
   ) {
     this.original = snapshot;
-    this.project = project;
-    if (project) {
-      this.entries = projectPrompts(history, this.scan.signal);
+    this.directory = directory;
+    if (directory) {
+      this.entries = directoryPrompts(history, this.scan.signal);
     } else {
       const entries: Pick<Prompt, "load">[] = history.branch();
       if (retry) entries.unshift({load: () => Promise.resolve(retry.draft)});
@@ -50,7 +51,7 @@ export class Cycling {
     this.index = index;
     const draft = await entry.load();
     if (!this.scan.signal.aborted && this.index === index) {
-      return older ? {draft, cursor: 0} : end(draft);
+      return older && !this.directory ? {draft, cursor: 0} : end(draft);
     }
   }
 

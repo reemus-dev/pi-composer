@@ -144,8 +144,9 @@ export class Editing {
     const base = backwards ? cursor - adjacent.length : cursor;
     if (kind === "word") return base + wordBoundary(adjacent, backwards);
     const spans = graphemes.segment(adjacent);
-    if (backwards)
+    if (backwards) {
       return base + (spans.containing(adjacent.length - 1)?.index ?? 0);
+    }
     return base + (spans.containing(0)?.segment.length ?? 0);
   }
 
@@ -178,8 +179,9 @@ export class Editing {
       return;
     }
     let target = this.boundary(kind, backwards);
-    if (target === cursor && kind === "line")
+    if (target === cursor && kind === "line") {
       target = this.boundary("char", backwards);
+    }
     if (target === cursor) return;
     const start = Math.min(cursor, target);
     const stop = Math.max(cursor, target);

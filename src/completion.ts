@@ -102,16 +102,18 @@ function edit(
     end++;
   }
   const limit = text.length - right.length;
-  if (!text.startsWith(left) || !text.endsWith(right) || limit < left.length)
+  if (!text.startsWith(left) || !text.endsWith(right) || limit < left.length) {
     return;
+  }
 
   const line = result.lines[result.cursorLine];
   if (
     line === undefined ||
     result.cursorCol < 0 ||
     result.cursorCol > line.length
-  )
+  ) {
     return;
+  }
   const offset = result.lines
     .slice(0, result.cursorLine)
     .reduce((n, value) => n + value.length + 1, result.cursorCol);
@@ -120,8 +122,9 @@ function edit(
     offset > limit ||
     !boundary(before, left.length) ||
     !boundary(text, offset)
-  )
+  ) {
     return;
+  }
 
   const next = replace(draft, start, end, [text.slice(left.length, limit)]);
   return {draft: next.draft, cursor: start + offset - left.length};
@@ -251,8 +254,9 @@ export class Completion {
         !tab &&
         !keys.matches(data, "tui.select.confirm") &&
         !keys.matches(data, "app.message.followUp")
-      )
+      ) {
         return "none";
+      }
       const item = menu.list.getSelectedItem();
       if (item && menu.accept(item) && !tab && menu.command) return "submit";
     }

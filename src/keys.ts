@@ -28,8 +28,9 @@ export function pasteKey(data: string, keys: KeybindingsManager) {
   if (
     !matchesKey(data, "alt+v") ||
     keys.getUserBindings()[action] !== undefined
-  )
+  ) {
     return false;
+  }
   return !Object.values(keys.getResolvedBindings()).flat().includes("alt+v");
 }
 

@@ -1,52 +1,50 @@
 # Pi Composer
 
-**Pi Composer is a replacement for Pi's built-in input editor, designed to make
-writing, editing and reusing messages easier.**
+**Pi Composer replaces Pi's input editor to make it easier to write, revise and
+reuse messages.**
 
-**Development preview.** Rex Composer compatibility is still planned.
+**Development preview.** Rex Composer integration is still planned.
 
-## Writing and editing
+## Features
 
-- A cleaner, more polished editor that adapts to your terminal theme.
-- Automatically collapse large pastes to keep drafts readable.
-- Paste the same content again to expand it for editing.
-- Set a draft aside, ask a side question and restore it with a click.
-- Undo changes to text, pasted content and attachments.
-- Recover a draft accidentally cleared with `Ctrl+C`.
-- Preserve Pi's familiar keyboard shortcuts, autocomplete and external editor
-  support.
+### Writing and editing
 
-## Image attachments
+- Keep large pastes compact. Paste the same text again to expand it in place.
+- Click near the edge of a long draft to reveal the lines beyond it.
+- Set a draft aside, ask a side question and restore the draft with a click.
+- Undo edits to text, pastes and attachments, or recover a draft cleared with
+  `Ctrl+C`.
+- Keep Pi's theme, familiar shortcuts, autocomplete and external editor.
 
-- Attach images from the clipboard, pasted file paths or drag and drop.
-- Display attachments inline as compact, editable chips.
-- Preview images by clicking or moving the cursor onto them.
+### Image attachments
+
+- Paste screenshots, drop files or paste a list of image paths.
+- Preview an image by clicking its inline label or moving the cursor onto it.
 - Copy text and images together from History or a selection in fullscreen Pi.
-  Paste as usual, even in another local Composer session. Composer creates
-  temporary files for copied images, so you don't need to save screenshots
-  first.
-- Send both the image and a usable file path to the agent.
-- Warn about missing attachments and prevent incomplete messages from being
-  sent.
+  Composer makes temporary copies so you can paste into another local session.
+- Send both the image and a local file path to the agent.
+- See which images are missing and fix them before sending.
 
-## Message history and recall
+### Message history and recall
 
-- Browse previous messages from the current session or project.
-- Search past messages across all projects.
-- Recall messages from existing Pi sessions, including earlier branches.
-- Preview past messages at the search match and inspect their attachments.
-- Load, append, replace or copy previous messages.
-- Browse history without losing your current draft.
+- Browse the current session or cycle through prompts from the same working
+  directory across sessions.
+- Search your project or all projects with `Alt+H`, including earlier branches.
+- See repeated prompts once per directory. Different screenshots with the same
+  caption stay separate.
+- Recall saved skill and template commands with their original arguments, quotes
+  and spacing.
+- Preview matches and attachments without disturbing your draft.
+- Load, append, replace or copy a message without sending it.
 
-## Message recovery
+### Message recovery
 
-- Keep image attachments when retrieving queued messages for editing, whether
-  you let the agent continue or interrupt it.
-- Recall previously sent images even if their original files have changed or
+- Retrieve queued messages with their images, whether you interrupt the agent or
+  let it continue.
+- Recover images from saved sessions even if the original files changed or
   disappeared.
 
-## Integration
+### Integration
 
-- Work independently of other Pi extensions.
-- Integrate with Pi Presentable.
+- Use Composer on its own or with Pi Presentable.
 - Replace `pi-paster` and the message history features of `prompt-recall`.

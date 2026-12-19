@@ -17,7 +17,7 @@ current line.
 **Layout example** (standard symbols):
 
 ```text
-── Working… ─────────────────── paste again to expand ─ ↧ ──
+── Working… ─────────────── paste again to expand ─ ↶ ─ ↧ ──
 Compare [Image 1] with [Image 2].
 Here is the failing run: [paste #1 +42 lines]
 ──────────────────────────────────────────────── ↓ Latest ──
@@ -25,6 +25,9 @@ Here is the failing run: [paste #1 +42 lines]
 
 - **Idle:** Use no more rows than Pi's idle editor. Use the active theme, quiet
   labels and a clear cursor.
+- **Click to edit:** Near an edge with hidden text, center the clicked row as
+  far as the draft allows. Keep the view steady for other clicks and drags.
+  Arrow keys scroll only as needed to keep the cursor visible.
 - **Drag selection:** Add no prompt prefix, padding or side borders to draft
   rows. Keep the user's indentation. Handle buttons on click, never on a drag.
 - **Borders:** Keep Pi's thinking-level and Bash-mode colors.
@@ -43,16 +46,15 @@ Here is the failing run: [paste #1 +42 lines]
 3. **While writing:** Preserve Pi's editing, commands, external editor and
    configured keys. Shortcuts below describe the reference setup.
 
-### Top-right actions · Stash, restore and undo clear
+### Top-right actions · Stash, restore and Undo
 
 Place a lone action four cells from the right edge. When both actions appear,
-keep Restore on the right and add Undo clear four cells to its left. Each target
-includes the blank cell on either side of its icon. Keep all actions available
-by keyboard.
+keep Stash or Restore on the right and add Undo four cells to its left. Each has
+a target that includes the blank cell on either side of its icon.
 
 ```text
-Writing                 ───────────── ↧ ──
-Draft stashed           ───────────── ↥ ──
+Writing with edits      ───────── ↶ ─ ↧ ──
+Draft just stashed      ───────── ↶ ─ ↥ ──
 Cleared                 ───────────── ↶ ──
 Cleared with a stash    ───────── ↶ ─ ↥ ──
 ```
@@ -61,11 +63,12 @@ Cleared with a stash    ───────── ↶ ─ ↥ ──
   preferred tray down, tray up and undo icons (`U+F0120`, `U+F011D`, `U+F054C`).
   Pi 1.10 can't report the active font. Don't guess from the terminal name.
 - **Color:** Use the theme's muted color for Stash and accent for Restore and
-  Undo clear. The icon shape must distinguish actions without color.
+  Undo. The icon shape must distinguish actions without color.
 - **Hover, when supported:** Highlight just the three target cells. Show
-  `Stash draft`, `Restore draft`, `Append stashed draft` or `Undo clear` to the
-  left of the controls. The label temporarily replaces any paste hint. Omit it
-  if it won't fit. Moving the pointer shouldn't end the repeat-paste offer.
+  `Stash draft`, `Restore draft`, `Append stashed draft` or `Undo` to the left
+  of the controls. Use `Undo clear` when the next Undo restores a cleared draft.
+  The label temporarily replaces any paste hint. Omit it if it won't fit. Moving
+  the pointer shouldn't end the repeat-paste offer.
 
 - **Stash:** With a nonempty draft and no stash, set the whole draft aside in
   memory for this session. Keep the cursor, collapsed pastes and images.
@@ -74,14 +77,10 @@ Cleared with a stash    ───────── ↶ ─ ↥ ──
   end without moving the current cursor. Consume the stash only on success. One
   Undo restores both the previous draft and the stash. Sending a message never
   triggers restore.
-- **Undo clear:** Show a separate button only after Pi's clear shortcut
-  (`Ctrl+C` by default) actually clears a nonempty draft. Restore the whole
-  draft in one step. Hide the button when editing resumes. Keep normal keyboard
-  Undo available. There is no Clear button.
-
-Clearing a draft leaves the stash alone. If both actions are available, show
-Undo clear and Restore together. Stashing, submitting or copying a selection
-must not trigger Undo clear.
+- **Undo:** Show the button whenever keyboard Undo is available. Both perform
+  the same edit. After Pi's clear shortcut (`Ctrl+C` by default) clears the
+  draft, one Undo restores it and leaves the stash alone. Copying a selection
+  must not clear the draft. There is no Clear button.
 
 ### Inline chips · Images and collapsed pastes
 
@@ -131,6 +130,26 @@ Accept batches and paths with spaces. After converting a batch of paths, **one
 Undo** restores the exact text of the entire paste, including paths that became
 images.
 
+### Review image paths
+
+When returning from an external editor, review newly added local image paths.
+Restore known attachments automatically and leave unchanged literal paths alone.
+For paths inside pasted prose, offer `Review attachments` without taking focus.
+Keep the paste literal unless the user accepts the offer and confirms a choice.
+
+- **Layout:** Show a scrollable checklist beside one large preview. Stack them
+  in narrow terminals. Keep `Select all` above `Deselect all`, both fixed above
+  the scrolling list. Keep the focused path and actions visible.
+- **Controls:** Start with all candidates selected. Use one vertical sequence
+  for both actions and the list. Up/Down move focus, Home/End jump to the first
+  or last item, and Space or a click activates the focused action or toggles a
+  file. Moving focus updates the preview without changing the selection.
+- **Confirmation:** Explain that selected images go to the agent as attachments
+  and unselected paths remain text. `Enter Continue` applies the choices without
+  sending. `Esc twice · Keep all as paths` does the same with none selected. Any
+  intervening key or click resets the first Esc. Neither action removes an
+  existing attachment.
+
 ### Copy and paste
 
 Use the same clipboard format for **History Copy** and **dragging across the
@@ -152,7 +171,8 @@ pasted selection.
 
 ### Edit and preview
 
-Capture the pixels **when attached**. Show each image as one `[Image N]` chip.
+Capture the pixels **when attached**. Show each reference as an `[Image N]`
+chip.
 
 | Action                   | Result                                     |
 | ------------------------ | ------------------------------------------ |
@@ -181,9 +201,11 @@ position. A display limitation doesn't block sending.
 
 ### Image numbers and identity
 
-**Image numbers are local to each message.** Keep each chip linked to its
-captured pixels through reflow, external editing and recall. When combining
-drafts, renumber images in reading order.
+**Image numbers are local to each message.** Number distinct images in order of
+first reference. Identical captured bytes share a number, even across different
+paths. Changed contents at the same path are a different image. Deleting one
+reference leaves the others intact. Preserve every reference through editing,
+copy, queue retrieval and recall. Renumber when the order changes.
 
 ```text
 Current draft    Before [Image 1]   ← original screenshot
@@ -209,8 +231,9 @@ If the message should contain an image but Composer can't recover it reliably:
 
 ### Send both pixels and a path
 
-Send each image **once, in reading order**. Use the same number for its inline
-reference and its entry in the list of paths.
+Send **one image block and one path per distinct image**, in order of first
+reference. Repeated references use the same number. Preserve which occurrences
+are real references even when literal labels appear alongside them.
 
 ```text
 [Image 1] ──┬── Image block ──▶ Pixels for a vision model
@@ -221,8 +244,9 @@ An agent may have the path but no access to the parent conversation.
 
 - **Matching original file:** Reuse its path only if it still contains the
   attached image.
-- **Changed, missing or no original file:** Write the captured pixels to a
-  private temporary file on submission. Let the OS clean it up. Recall must
+- **Temporary files:** When a stable copy is needed or no matching source
+  remains, reuse one private snapshot per distinct image under
+  `/tmp/pi-composer/images/<uid>/` on Unix. Leave cleanup to the OS. Recall must
   still work after the file disappears.
 
 **Skills and templates:** Allow images with `/skill:name` and file-based prompt
@@ -260,13 +284,13 @@ Never send a second message to the model just to show a preview.
 | `Alt+↑`                 | Retrieve queued input while work continues.          |
 | `Esc` during generation | Stop work and retrieve queued input.                 |
 | `↑` / `↓`               | Keep Pi's cursor movement and session history.       |
-| `Ctrl+↑` / `Ctrl+↓`     | Cycle older and newer project messages.              |
+| `Ctrl+↑` / `Ctrl+↓`     | Cycle messages from the same working directory.      |
 | `Alt+H`                 | Search Project or All without changing the draft.    |
 | `/tree`                 | Navigate with Pi and edit the selected user message. |
 
 The demo and reference setup use `Ctrl+Shift+↑/↓` for Pi's prompt jumps. Stock
 fullscreen Pi 1.10 also binds `Ctrl+↑/↓` to those jumps. Respect the configured
-bindings. Don't intercept Pi's jumps to cycle project messages.
+bindings. Don't intercept Pi's jumps to cycle messages.
 
 ### Restore the editable message
 
@@ -279,8 +303,12 @@ notes. Never use a preview or a matching caption as proof of image identity.
   decisions to Pi. If an extension rewrites the text but leaves the generated
   path list, mark the unresolved attachments as missing. Don't try to reverse
   arbitrary extension transformations.
-- **Session and project history:** Editing a result ends cycling. Moving past
-  the newest entry restores the original draft, including the cursor, collapsed
+- **`Ctrl+↑` / `Ctrl+↓`:** Match `prompt-recall`. Start anywhere in the draft.
+  Use the exact working directory across sessions, not the whole checkout.
+  Include input waiting in this session's queue. Put the cursor at the end of
+  each recalled prompt. Stop at the oldest prompt without wrapping.
+- **Both kinds of cycling:** Editing a result ends cycling. Moving past the
+  newest entry restores the original draft, including the cursor, collapsed
   pastes and images.
 - **`/tree`:** Pi returns the selected message to an empty editor. Leave an
   existing draft untouched. Let Pi handle navigation. Never rewind
@@ -360,8 +388,12 @@ before Composer was installed and from earlier branches.
 
 - **User messages:** Search what people wrote. Exclude identifiable subagent
   instructions, tool output and generated scaffolding.
-- **Skills and templates:** Prefer the original invocation. If only expanded
-  text survives, show it without inventing the original.
+- **Duplicates:** In search and cycling, show only the newest occurrence per
+  working directory. Match exact text and the positions and contents of saved
+  images. Keep different screenshots with the same caption separate.
+- **Skills and templates:** Recall the original invocation, including quotes and
+  spacing. If only expanded text survives, show it without inventing the
+  original.
 - **Images:** Load from the selected message, even across projects. Pi may have
   resized them. Avoid loading all images up front.
 
@@ -451,6 +483,9 @@ reopened, at 54, 80 and 130+ columns in light and dark themes.
 
 ### 5. Reuse a message with a draft in progress
 
+- **Cycle:** Send A, B, A in one directory and C in a subfolder. From the first
+  directory, `Ctrl+↑` gives A, B, then stays on B. `Ctrl+↓` twice returns to the
+  original draft. Repeat after reopening with a template and an image.
 - **Search:** From a subfolder, Project includes the rest of the checkout but
   excludes sibling worktrees. All includes both.
 - **Preview:** Find a match deep in a long prompt. Scroll to an image, then
@@ -468,7 +503,7 @@ reopened, at 54, 80 and 130+ columns in light and dark themes.
 ### 6. Stash a draft and clear another
 
 - **Try:** Stash a draft with an image and a collapsed paste. Type a second
-  draft, clear it with `Ctrl+C`, then click Undo clear. Restore the stash.
+  draft, clear it with `Ctrl+C`, then click Undo. Restore the stash.
 - **Check:** Both buttons were available after clearing. The second draft comes
   back intact and the first appends below it. One Undo puts the first draft back
   in the stash. Send the second draft. Restore the first into the empty editor

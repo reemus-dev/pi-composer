@@ -31,7 +31,7 @@ writeFileSync(
   }),
 );
 
-// Leave Ctrl+Up/Down free for Composer's project history.
+// Leave Ctrl+Up/Down free for Composer's directory history.
 writeFileSync(
   join(agent, "keybindings.json"),
   JSON.stringify({

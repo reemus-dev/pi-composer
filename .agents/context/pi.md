@@ -7,8 +7,9 @@ relative to `node_modules/@earendil-works/`.
 **When upgrading Pi:** Run `mise run check`, then review cases 3–5 in
 [the editor design](design.md#review-cases--what-to-try-and-what-to-check).
 Check the synchronous queue read/write pair, image omission and resize notes,
-and session directory names and JSONL entries. Types alone won't catch changes
-to these contracts.
+and session directory names and JSONL entries. Try a quoted template while idle
+and queued, then recall both after reopening. Types alone won't catch changes to
+these contracts.
 
 ## Editor architecture
 
@@ -72,9 +73,11 @@ Presentable and fullscreen navigation defer to the menu. See
   image prompts, substitute one whole-message slot before generating the path
   list. See `pi-coding-agent/dist/core/agent-session.js:1748–1756,1792–1807` and
   `pi-coding-agent/dist/core/prompt-templates.js`.
-- **External editor:** Pi passes expanded text out and writes back a string.
-  Preserve image identity for this edit separately from the visible numbers. See
-  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:4010–4030`.
+- **External editor:** Pi writes expanded text to `prompt.md`. On a successful
+  exit it strips one final newline before calling `setText`, even if the editor
+  didn't write the file. On failure it skips `setText`. Preserve image identity
+  separately from visible numbers. See `interactive-mode.js:4010–4030` and
+  `external-editor.js:6–43` in `pi-coding-agent/dist/modes/interactive/`.
 - **Omitted images:** Given an unsupported image then a valid PNG, Pi's
   normalizer kept only the second and returned an unnumbered omission note.
   Never pair surviving blocks with earlier chips by position after an omission.
@@ -166,9 +169,16 @@ and
   draft before applying it. Pi skips a text write for an image-only result. See
   `pi-coding-agent/dist/core/agent-session.js:3433–3484,3558–3568` and
   `pi-coding-agent/dist/modes/interactive/interactive-mode.js:4965–4975`.
-- **Arrow history:** Pi deduplicates trimmed strings. Use the session and entry
-  together to distinguish messages. `getBranch()` walks a branch, while
-  `getEntries()` includes earlier branches. See
+- **Original prompts:** Pi emits `input` before expansion. For idle prompts,
+  `before_agent_start` supplies the expansion. Queued prompts skip that event.
+  Match queued templates with Pi's `dist/core/prompt-templates.js` when
+  available. Never use this private helper to change what Pi sends. At
+  `message_start`, save the invocation as a custom entry in the session, not a
+  model message. Use it only for its direct child with matching timestamp and
+  text digest. Recover the images from that child, never from the metadata.
+- **Arrow history:** `getBranch()` walks a branch, while `getEntries()` includes
+  earlier branches. Deduplicate the editable prompts, not Pi's rendered labels.
+  Keep exact entry lookup for `/tree`. See
   `pi-tui/dist/components/editor.js:312–369` and
   `pi-coding-agent/dist/core/session-manager.js:1103–1112,1143–1149`.
 - **Search:** Don't use `SessionManager.open()` for read-only search. It can

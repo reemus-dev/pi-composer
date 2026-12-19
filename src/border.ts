@@ -49,8 +49,9 @@ export class Border {
     if (status && width > 5) {
       const room = (overflow && middle > 5 ? middle : width) - 5;
       let label = status.renderInBorder(room);
-      if (visibleWidth(label) > room)
+      if (visibleWidth(label) > room) {
         label = status.renderSpinnerInBorder(room);
+      }
       if (label && visibleWidth(label) <= room) left = `${line(2)} ${label} `;
     }
     if (overflow && middle > visibleWidth(left)) {
