@@ -47,7 +47,10 @@ export class Cycling {
       return this.original;
     }
     const entry = entries[index];
-    if (!entry) return;
+    if (!entry) {
+      if (entries.length === 0) this.stop();
+      return;
+    }
     this.index = index;
     const draft = await entry.load();
     if (!this.scan.signal.aborted && this.index === index) {

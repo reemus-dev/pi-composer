@@ -40,7 +40,7 @@ Paths below are relative to `src/` unless noted.
 
 ## 2. Make external editing reversible
 
-Proposed behavior for Neovim and a future Rex external-editor mode:
+Check Neovim now and reuse these cases for a future Rex external-editor mode:
 
 - **Open and return** (`transfer.ts`, `editor.ts`). Expand pastes for editing. A
   no-op save, quit or failed launch preserves the exact draft, including a final

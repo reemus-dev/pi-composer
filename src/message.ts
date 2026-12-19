@@ -1,3 +1,4 @@
+import {AsyncLocalStorage} from "node:async_hooks";
 import {randomUUID} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import {join as pathJoin} from "node:path";
@@ -20,15 +21,15 @@ import {
   plain,
   slice,
 } from "./draft.js";
-import {imagePath} from "./media.js";
+import {imagePath} from "./paths.js";
 
 const HEADER = "\n\nImage paths (Pi Composer):\n";
 const NOTES =
   /(?:\n\n\[Image(?: omitted: [^\n]+| converted from [^\n]+|: original \d+x\d+, displayed at [^\n]+)\](?:\n\[Image[^\n]*\])*)$/u;
 const IMAGE = /\[Image (\d+)\]/gu;
-const RECEIPT = /\[composer:([a-f0-9-]{36})\]/u;
+const RECEIPT = /\[composer:([a-f0-9-]{36})\]/gu;
 
-type Location = {path: string; occurrence: number};
+type Location = {path: string; occurrences: Set<number>};
 
 function locations(text: string) {
   const boundary = text.lastIndexOf(HEADER);
@@ -37,9 +38,11 @@ function locations(text: string) {
   if (!body.includes("[Image 1]")) return;
   const entries: Location[] = [];
   for (const line of text.slice(boundary + HEADER.length).split("\n")) {
-    const match = /^Image (\d+)(?: \(occurrence (\d+)\))?: (.+)$/u.exec(line);
+    const match =
+      /^Image (\d+)(?: \(occurrences? (\d+(?:,\d+)*)\))?: (.+)$/u.exec(line);
     if (!match?.[3] || Number(match[1]) !== entries.length + 1) return;
-    entries.push({path: match[3], occurrence: Number(match[2] ?? 1)});
+    const occurrences = new Set((match[2] ?? "1").split(",").map(Number));
+    entries.push({path: match[3], occurrences});
   }
   return {body, entries};
 }
@@ -125,7 +128,11 @@ export function recorded(text: string, images: readonly Picture[]): Draft {
   const footer = locations(clean);
   const known = missing ? [] : images;
   if (footer) return restore(footer.body, footer.entries, known);
-  return paster(clean, known) ?? appendImages(clean, images, missing);
+  const legacy = paster(clean, known);
+  if (legacy) return legacy;
+  return images.length > 0
+    ? appendImages(clean, images, missing)
+    : join([invocation(text)]);
 }
 
 function restore(
@@ -137,47 +144,54 @@ function restore(
   const result: Part[] = [];
   const occurrences = new Map<number, number>();
   let at = 0;
-  let used = 0;
+  const pictures = entries.map(({path}, i): Picture | {type: "missing"} => {
+    const picture = images[i];
+    return complete && picture?.data ? {...picture, path} : {type: "missing"};
+  });
   for (const match of body.matchAll(IMAGE)) {
     const id = Number(match[1]);
     const count = (occurrences.get(id) ?? 0) + 1;
     occurrences.set(id, count);
     const entry = entries[id - 1];
-    if (!entry || count !== entry.occurrence || id !== used + 1) continue;
-    result.push(body.slice(at, match.index));
-    const image = images[id - 1];
-    result.push(
-      complete && image?.data
-        ? {...image, path: entry.path}
-        : {type: "missing"},
-    );
-    used++;
+    const picture = pictures[id - 1];
+    if (!picture || !entry?.occurrences.delete(count)) continue;
+    result.push(body.slice(at, match.index), picture);
     at = match.index + match[0].length;
   }
   result.push(body.slice(at));
-  for (; used < entries.length; used++) result.push(" ", {type: "missing"});
+  for (const entry of entries) {
+    if (entry.occurrences.size > 0) result.push(" ", {type: "missing"});
+  }
   return join(result);
 }
 
 function withPaths(draft: Draft, paths: string[]) {
-  const body = plain(draft, true).trim();
-  const before = new Map<number, number>();
-  const lines: string[] = [];
-  for (const {part, text, number} of numbered(draft)) {
-    if (typeof part !== "string" && part.type === "image") {
-      const preceding = before.get(number) ?? 0;
-      const which = preceding ? ` (occurrence ${preceding + 1})` : "";
-      lines.push(`Image ${number}${which}: ${paths[number - 1]}`);
-    } else {
-      const literal =
-        typeof part === "string" || part.type !== "paste" ? text : part.text;
-      for (const match of literal.matchAll(IMAGE)) {
-        const id = Number(match[1]);
-        before.set(id, (before.get(id) ?? 0) + 1);
-      }
+  // A literal label can span text and several expanded pastes. Count it in
+  // the final body, but mark only offsets that came from real references.
+  let body = "";
+  const references = new Set<number>();
+  for (const {part, text} of numbered(draft)) {
+    if (typeof part === "string") body += part;
+    else if (part.type === "paste") body += part.text;
+    else {
+      references.add(body.length);
+      body += text;
     }
   }
-  return body + HEADER + lines.join("\n");
+  const positions = paths.map(() => ({count: 0, real: new Array<number>()}));
+  for (const match of body.matchAll(IMAGE)) {
+    const position = positions[Number(match[1]) - 1];
+    if (!position) continue;
+    position.count++;
+    if (references.has(match.index)) position.real.push(position.count);
+  }
+  const lines = positions.map(({real}, i) => {
+    let which = "";
+    if (real.length > 1) which = ` (occurrences ${real.join(",")})`;
+    else if (real[0] !== 1) which = ` (occurrence ${real[0]})`;
+    return `Image ${i + 1}${which}: ${paths[i]}`;
+  });
+  return body.trim() + HEADER + lines.join("\n");
 }
 
 // Pi expands skills after input, keeping the entire argument intact. Templates
@@ -244,8 +258,8 @@ function hasExpander(value: unknown): value is {
   );
 }
 
-// Pi doesn't expose the expanded text of a queued template until delivery.
-// Use its own parser for matching only. Never replace Pi's text-only submission.
+// A compaction flush can start several inputs before the first run. Predict
+// expansions only for matching. Never replace Pi's text-only submission.
 async function expansion(text: string, commands: ExtensionAPI["getCommands"]) {
   const name = /^\/(\S+)/u.exec(text)?.[1];
   if (!name) return;
@@ -264,14 +278,23 @@ async function expansion(text: string, commands: ExtensionAPI["getCommands"]) {
   return typeof expanded === "string" ? expanded : undefined;
 }
 
-type Pending = {
+type Prepared = {text: string; draft: Draft; images: Picture[]};
+type Pending = Prepared & {
   raw: string;
-  text: string;
-  draft: Draft;
-  images: Picture[];
-  time?: number;
-  followUp?: boolean;
+  time: number;
+  mode: "waiting" | "idle" | "steer" | "followUp" | "recovery";
+  held: boolean;
 };
+
+type Packet = {start: number; end: number; draft: Draft};
+
+function inQueue(item: Pending) {
+  return (
+    item.mode === "steer" ||
+    item.mode === "followUp" ||
+    (item.mode === "idle" && item.held)
+  );
+}
 
 function packetOffsets(text: string, packet: string) {
   const offsets: number[] = [];
@@ -311,15 +334,23 @@ function packetRanges(text: string, packet: string) {
 // afterwards (streaming). The one-use receipt never reaches the transcript.
 export class Submissions {
   private readonly pending = new Map<string, Pending>();
-  private idle?: Pending;
+  private readonly consumed = new Set<string>();
+  private readonly direct = new AsyncLocalStorage<string>();
 
   constructor(private readonly commands: ExtensionAPI["getCommands"]) {}
 
   async prepare(draft: Draft) {
     const prompt = await promptDraft(draft, this.commands);
-    const images = prompt.filter(
-      (p): p is Picture => typeof p !== "string" && p.type === "image",
-    );
+    const images: Picture[] = [];
+    for (const {part, number} of numbered(prompt)) {
+      if (
+        typeof part !== "string" &&
+        part.type === "image" &&
+        number > images.length
+      ) {
+        images.push(part);
+      }
+    }
     const paths = await Promise.all(images.map(imagePath));
     for (const [i, path] of paths.entries()) {
       if (/\p{Cc}/u.test(path)) {
@@ -330,6 +361,7 @@ export class Submissions {
       // An earlier submission may still refer to this file's previous contents.
       for (const other of this.pending.values()) {
         if (
+          other.mode !== "recovery" &&
           other.images.some((p) => p.path === path && p.data !== image.data)
         ) {
           paths[i] = await imagePath({...image, path: undefined});
@@ -337,17 +369,28 @@ export class Submissions {
         }
       }
     }
-    const text = withPaths(prompt, paths);
+    return {text: withPaths(prompt, paths), draft, images};
+  }
+
+  submit<T>(prepared: Prepared, busy: boolean, send: (raw: string) => T) {
     const id = randomUUID();
-    const raw = `${plain(draft, true).trim()}\n\n[composer:${id}]`;
-    this.pending.set(id, {text, raw, draft, images});
-    return raw;
+    const raw = `${plain(prepared.draft, true).trim()}\n\n[composer:${id}]`;
+    this.pending.set(id, {
+      ...prepared,
+      raw,
+      held: busy,
+      time: Date.now(),
+      mode: "waiting",
+    });
+    // Streaming input runs in the submit handler. A compaction flush runs
+    // separately, sometimes with the very same streamingBehavior.
+    return this.direct.run(id, send, raw);
   }
 
   // Ctrl+Up includes interactive input while it waits in Pi's queue.
   queued() {
-    return [...this.pending.values()].flatMap(({draft, time, images}) => {
-      if (time === undefined) return [];
+    return [...this.pending.values()].flatMap(({draft, time, images, mode}) => {
+      if (mode !== "steer" && mode !== "followUp") return [];
       const parts = draft.map((part) =>
         typeof part !== "string" && part.type === "paste" ? part.text : part,
       );
@@ -355,10 +398,18 @@ export class Submissions {
     });
   }
 
-  clearText() {
-    this.idle = undefined;
+  // Pi has no preflight failure event. A subsequent idle input supersedes
+  // the last attempted send, not inputs Pi hasn't processed yet.
+  release(scope: "idle" | "settled") {
     for (const [id, item] of this.pending) {
-      if (item.images.length === 0) this.pending.delete(id);
+      if (
+        item.mode === "waiting" ||
+        (scope === "idle" && item.mode !== "idle")
+      ) {
+        continue;
+      }
+      if (item.held) item.mode = "recovery";
+      else this.pending.delete(id);
     }
   }
 
@@ -379,41 +430,47 @@ export class Submissions {
       draft: [raw],
       images: [],
       time: Date.now(),
-      followUp: streamingBehavior === "followUp",
+      mode: streamingBehavior ?? "idle",
+      held: false,
     };
     // Include literal queued text: it can equal a different prompt's expansion.
     this.pending.set(randomUUID(), item);
-    if (!streamingBehavior) this.idle = item;
-    else if (command) {
+    if (command) {
       const expanded = await expansion(raw, this.commands).catch(() => {});
       if (expanded) item.text = expanded;
     }
   }
 
-  // Only idle prompts pass through before_agent_start, after Pi expands them.
-  started(text: string) {
-    if (this.idle) this.idle.text = invocation(text);
-    this.idle = undefined;
+  private receipt(text: string) {
+    const direct = this.direct.getStore();
+    if (direct && this.pending.get(direct)?.mode === "waiting") return direct;
+    const at = text.lastIndexOf("[composer:");
+    if (at >= 0) return text.slice(at).matchAll(RECEIPT).next().value?.[1];
   }
 
   input(
     event: InputEvent,
   ): InputEventResult | {action: "restore"; draft: Draft} | undefined {
-    if (!event.streamingBehavior) this.clearText();
     if (event.source !== "interactive") return;
-    const id = RECEIPT.exec(
-      event.text.slice(event.text.lastIndexOf("[composer:")),
-    )?.[1];
+    const id = this.receipt(event.text);
+    const item = id ? this.pending.get(id) : undefined;
+    if (
+      !event.streamingBehavior &&
+      !item?.held &&
+      (!item || item.mode === "waiting")
+    ) {
+      this.release("idle");
+    }
     if (!id) return;
-    const item = this.pending.get(id);
+    if (this.consumed.has(id)) return {action: "handled"};
     if (!item) return;
-    if (item.time !== undefined) return {action: "handled"};
-    if (item.raw !== event.text) {
+    if (item.raw !== event.text || item.mode !== "waiting") {
       this.pending.delete(id);
+      this.consumed.add(id);
       return {action: "restore", draft: item.draft};
     }
-    item.time = Date.now();
-    item.followUp = event.streamingBehavior === "followUp";
+    if (this.direct.getStore() === id) item.held = false;
+    item.mode = event.streamingBehavior ?? "idle";
     return {
       action: "transform",
       text: item.text,
@@ -438,13 +495,15 @@ export class Submissions {
     for (const [id, item] of this.deliveryOrder()) {
       // A plain-text message can quote an entire queued image submission.
       if (
-        item.time === undefined ||
+        item.mode === "waiting" ||
+        item.mode === "recovery" ||
         item.images.length > 0 !== hasImages ||
         item.text !== clean
       ) {
         continue;
       }
       this.pending.delete(id);
+      if (item.images.length > 0) this.consumed.add(id);
       return {
         draft: item.draft,
         omitted: omitted || count < item.images.length,
@@ -454,21 +513,36 @@ export class Submissions {
 
   private deliveryOrder() {
     return [...this.pending].toSorted(
-      ([, a], [, b]) => Number(!!a.followUp) - Number(!!b.followUp),
+      ([, a], [, b]) =>
+        Number(a.mode === "followUp") - Number(b.mode === "followUp"),
     );
   }
 
-  // Match the complete generated submission, never split a prompt on a
-  // blank line. The order in the returned string is Pi's, not send order.
-  retrieve(text: string, current: Draft): Draft {
-    const tail = plain(current, true);
-    const hasTail = tail.trim() !== "" && text.endsWith(`\n\n${tail}`);
-    const queued = hasTail ? text.slice(0, -tail.length - 2) : text;
-    const packets = Map.groupBy(this.deliveryOrder(), ([, item]) =>
-      item.time === undefined ? item.raw : item.text,
+  // Reserve raw packets first. A raw draft may quote a complete transformed
+  // message, including the generated path list of another queued entry.
+  private receipts(queued: string) {
+    const raw = new Map<string, Packet>();
+    for (const [id, item] of this.pending) {
+      if (item.images.length === 0) continue;
+      const start = packetOffsets(queued, item.raw)[0];
+      if (start !== undefined) {
+        raw.set(id, {start, end: start + item.raw.length, draft: item.draft});
+      }
+    }
+    return raw;
+  }
+
+  private matches(queued: string) {
+    const entries = this.deliveryOrder();
+    const raw = this.receipts(queued);
+    const spans = [...raw.values()];
+    const packets = Map.groupBy(
+      entries.filter(
+        ([id, item]) =>
+          inQueue(item) || (item.mode === "recovery" && raw.has(id)),
+      ),
+      ([, item]) => item.text,
     );
-    this.clearText();
-    const spans: {start: number; end: number; draft: Draft}[] = [];
     // A complete skill includes its arguments as a separate paragraph. Match
     // the longer invocation before counting identical standalone messages.
     const longestFirst = [...packets]
@@ -480,7 +554,7 @@ export class Submissions {
     for (const [packet, items] of longestFirst) {
       const ranges = packetRanges(queued, packet).filter(
         ({start, end}) =>
-          !spans.some((span) => start >= span.start && end <= span.end),
+          !spans.some((span) => start < span.end && end > span.start),
       );
       const hasImages = items.some(([, item]) => item.images.length > 0);
       const ambiguous =
@@ -488,8 +562,12 @@ export class Submissions {
         (hasImages && items.some(([, item]) => item.images.length === 0));
       for (const [i, {start, end}] of ranges.entries()) {
         const item = items[i];
-        if (item) this.pending.delete(item[0]);
         if (ambiguous && !hasImages) continue;
+        if (item) {
+          const alias = raw.get(item[0]);
+          if (alias && !ambiguous) alias.draft = [];
+          this.pending.delete(item[0]);
+        }
         // A quotation and a real submission can have identical text. Keep
         // the words and require review instead of attaching to either by order.
         const draft: Draft =
@@ -497,10 +575,28 @@ export class Submissions {
         spans.push({start, end, draft});
       }
     }
+    for (const [id, item] of entries) {
+      if (raw.has(id) || (inQueue(item) && item.images.length === 0)) {
+        this.pending.delete(id);
+      }
+      if (item.images.length > 0 && !this.pending.has(id)) {
+        this.consumed.add(id);
+      }
+    }
+    return spans;
+  }
+
+  // Match the complete generated submission, never split a prompt on a
+  // blank line. The order in the returned string is Pi's, not send order.
+  retrieve(text: string, current: Draft): Draft {
+    const tail = plain(current, true);
+    const hasTail = tail.trim() !== "" && text.endsWith(`\n\n${tail}`);
+    const queued = hasTail ? text.slice(0, -tail.length - 2) : text;
+    const spans = this.matches(queued);
     // A later input hook can rewrite the prose. A surviving path list is
     // evidence of a lost attachment, not enough to choose its pixels.
     for (const [id, item] of this.pending) {
-      if (item.time === undefined || item.images.length === 0) continue;
+      if (!inQueue(item) || item.images.length === 0) continue;
       const footer = item.text.slice(item.text.lastIndexOf(HEADER) + 2);
       for (const start of packetOffsets(queued, footer)) {
         if (spans.some((span) => start >= span.start && start < span.end)) {
@@ -512,6 +608,18 @@ export class Submissions {
           draft: appendImages("", [], item.images.length),
         });
         this.pending.delete(id);
+        this.consumed.add(id);
+      }
+    }
+    // A partially successful batch may also contain an already recorded
+    // receipt. Keep the words but block a silent second submission.
+    for (const match of queued.matchAll(RECEIPT)) {
+      if (match[1] && this.consumed.has(match[1])) {
+        spans.push({
+          start: match.index,
+          end: match.index + match[0].length,
+          draft: [{type: "missing"}],
+        });
       }
     }
     const result: Part[] = [];
@@ -520,8 +628,15 @@ export class Submissions {
       (a, b) => a.start - b.start || b.end - a.end,
     )) {
       if (span.start < at) continue;
-      result.push(queued.slice(at, span.start), ...span.draft);
+      const gap = queued.slice(at, span.start);
+      result.push(
+        span.draft.length > 0 ? gap : gap.replace(/\n\n$/u, ""),
+        ...span.draft,
+      );
       at = span.end;
+      if (span.draft.length === 0 && !gap && queued.startsWith("\n\n", at)) {
+        at += 2;
+      }
     }
     result.push(queued.slice(at));
     return join(result, hasTail ? ["\n\n", ...current] : []);

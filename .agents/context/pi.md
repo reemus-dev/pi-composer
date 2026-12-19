@@ -75,9 +75,11 @@ Presentable and fullscreen navigation defer to the menu. See
   `pi-coding-agent/dist/core/prompt-templates.js`.
 - **External editor:** Pi writes expanded text to `prompt.md`. On a successful
   exit it strips one final newline before calling `setText`, even if the editor
-  didn't write the file. On failure it skips `setText`. Preserve image identity
-  separately from visible numbers. See `interactive-mode.js:4010–4030` and
-  `external-editor.js:6–43` in `pi-coding-agent/dist/modes/interactive/`.
+  didn't write the file. Supply that extra newline. On failure Pi skips
+  `setText` and the action returns no promise. Scope the import to the async
+  action so an unrelated write can't consume it. Don't carry Enter across launch
+  or return. See `interactive-mode.js:4010–4030` and `external-editor.js:6–43`
+  in `pi-coding-agent/dist/modes/interactive/`.
 - **Omitted images:** Given an unsupported image then a valid PNG, Pi's
   normalizer kept only the second and returned an unnumbered omission note.
   Never pair surviving blocks with earlier chips by position after an omission.
@@ -95,6 +97,13 @@ streaming. Preserve attachment identity before handing text to Pi. See
 On retrieval, Pi joins steering, follow-ups and the expanded draft with blank
 lines. Those lines also occur inside prompts. See
 `pi-coding-agent/dist/modes/interactive/interactive-mode.js:4101–4156`.
+
+When a compaction flush fails, Pi restores the whole original batch, even if
+some input hooks already ran. A delayed queue operation can leave both raw and
+transformed text for one receipt. Restore that draft once. On an uncertain
+retry, return the draft for review instead of silently dropping or resending it.
+Pi's pending count excludes the compaction queue. See
+`interactive-mode.js:4176–4241` and `agent-session.js:2116–2118`.
 
 ### Why Pi decides which messages to return
 
@@ -162,6 +171,13 @@ and
 
 ## History and navigation
 
+- **`/fork`:** For a fork before a user entry, Pi passes the entry ID to the old
+  session, then replaces the extension instance. The selected entry isn't in the
+  new branch. Transfer the draft only on confirmed fork shutdown, keyed by TUI
+  and destination file. Pi copies the old editor text during installation before
+  writing the selected text, which can be empty. See
+  `pi-coding-agent/dist/core/agent-session-runtime.js:193–269` and
+  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:2401–2422,4844–4852`.
 - **`/tree`:** In a probe with identical sibling captions, the two
   `session_before_tree.preparation.targetId` values resolved to different
   recorded PNGs. Both navigations returned the same leaf and editor text.
@@ -169,13 +185,14 @@ and
   draft before applying it. Pi skips a text write for an image-only result. See
   `pi-coding-agent/dist/core/agent-session.js:3433–3484,3558–3568` and
   `pi-coding-agent/dist/modes/interactive/interactive-mode.js:4965–4975`.
-- **Original prompts:** Pi emits `input` before expansion. For idle prompts,
-  `before_agent_start` supplies the expansion. Queued prompts skip that event.
-  Match queued templates with Pi's `dist/core/prompt-templates.js` when
-  available. Never use this private helper to change what Pi sends. At
-  `message_start`, save the invocation as a custom entry in the session, not a
-  model message. Use it only for its direct child with matching timestamp and
-  text digest. Recover the images from that child, never from the metadata.
+- **Original prompts:** Pi emits `input` before expansion. A compaction flush
+  can emit several inputs without a streaming mode before `before_agent_start`
+  fires for the first prompt. Never attribute that expansion to the last input.
+  Match templates with Pi's `dist/core/prompt-templates.js` when available.
+  Never use this private helper to change what Pi sends. At `message_start`,
+  save the invocation as a custom entry in the session, not a model message. Use
+  it only for its direct child with matching timestamp and text digest. Recover
+  the images from that child, never from the metadata.
 - **Arrow history:** `getBranch()` walks a branch, while `getEntries()` includes
   earlier branches. Deduplicate the editable prompts, not Pi's rendered labels.
   Keep exact entry lookup for `/tree`. See
@@ -189,6 +206,7 @@ and
   after discovery. See
   `pi-coding-agent/dist/core/session-manager.js:687–705,739–745,1367–1386,1495–1536`.
 - **Picker:** Render History in the editor. A centered overlay floats over the
-  transcript, and closing a non-overlay `ui.custom` restores expanded text with
-  `setText`, losing draft state. See
+  transcript. Closing a non-overlay `ui.custom` restores expanded text with
+  `setText`. Compare the original text before normalizing it or tabs and CRLF
+  can flatten a structured draft. See
   `pi-coding-agent/dist/modes/interactive/interactive-mode.js:2489–2540`.

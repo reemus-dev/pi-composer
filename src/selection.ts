@@ -6,6 +6,7 @@ import {
 import {slice} from "./draft.js";
 import type {Layout, Range} from "./layout.js";
 import {copyDraft} from "./media.js";
+import {words} from "./text.js";
 
 export type Surface = {
   layout: Layout;
@@ -13,12 +14,33 @@ export type Surface = {
   y: number;
   first: number;
   height: number;
+  onSelect?: () => void;
+  copyTarget?: {row: number; left: number; right: number};
 };
 
-// Pi copies rendered cells. Capture drags over structured content before
-// those cells lose the distinction between chips and literal labels.
+// Pi reports click counts on captured surfaces, but can't select their source.
+function expand(layout: Layout, cell: Range, clicks: number): Range {
+  const text = layout.draft
+    .map((part) => (typeof part === "string" ? part : "\uFFFC"))
+    .join("");
+  if (clicks === 2) {
+    const word = words.segment(text).containing(cell.start);
+    if (!word || word.segment.endsWith("\n")) return cell;
+    return {start: word.index, end: word.index + word.segment.length};
+  }
+  const start = text.slice(0, cell.start).lastIndexOf("\n") + 1;
+  const newline = text.indexOf("\n", cell.start);
+  const end = newline === -1 ? text.length : newline;
+  return {start, end: text[end - 1] === "\r" ? end - 1 : end};
+}
+
+// Leave simple single-line drafts to Pi's native selection.
 export class Selection {
-  private drag?: {surface: Surface; x: number; y: number; range?: Range};
+  private drag?: {
+    surface: Surface;
+    anchor?: {x: number; y: number};
+    range?: Range;
+  };
   private draft?: Surface;
   private preview?: Surface;
 
@@ -60,43 +82,71 @@ export class Selection {
     return true;
   }
 
+  private begin(event: TuiMouseEvent, clicks: number) {
+    const {type, x, y} = event;
+    const copy = this.preview?.copyTarget;
+    if (copy && y === copy.row && x >= copy.left && x < copy.right) return;
+    this.clear();
+    const surface = this.draft && y >= this.draft.y ? this.draft : this.preview;
+    if (
+      !surface ||
+      event.button !== "left" ||
+      x < surface.x ||
+      y < surface.y ||
+      y >= surface.y + surface.height
+    ) {
+      return;
+    }
+    surface.onSelect?.();
+    if (type === "click") {
+      const cell = surface.layout.cell(
+        surface.first + y - surface.y,
+        x - surface.x,
+      );
+      const range = expand(surface.layout, cell, clicks);
+      if (range.end > range.start) {
+        this.drag = {surface, range};
+        this.autoCopy();
+      }
+      return {handled: true, render: true};
+    }
+    this.drag = {surface, anchor: {x, y}};
+    return {capture: true};
+  }
+
   handleMouse(event: TuiMouseEvent) {
     const {type, x, y} = event;
-    if (type === "press") {
-      this.clear();
-      const surface =
-        this.draft && y >= this.draft.y ? this.draft : this.preview;
-      if (
-        !surface ||
-        event.button !== "left" ||
-        x < surface.x ||
-        y < surface.y ||
-        y >= surface.y + surface.height
-      ) {
-        return;
-      }
-      this.drag = {surface, x, y};
-      return {capture: true};
+    const clicks = event.clickCount ?? 1;
+    if (type === "press" || (type === "click" && clicks > 1)) {
+      return this.begin(event, clicks);
     }
     const drag = this.drag;
-    if (!drag || (type !== "drag" && type !== "release")) return;
+    if (!drag?.anchor || (type !== "drag" && type !== "release")) return;
     const view = drag.surface;
     const row = Math.max(0, Math.min(y - view.y, view.height - 1));
     const anchor = view.layout.cell(
-      view.first + drag.y - view.y,
-      drag.x - view.x,
+      view.first + drag.anchor.y - view.y,
+      drag.anchor.x - view.x,
     );
     const focus = view.layout.cell(view.first + row, x - view.x);
     const start = Math.min(anchor.start, focus.start);
     const end = Math.max(anchor.end, focus.end);
-    const moved = x !== drag.x || y !== drag.y;
+    const moved = x !== drag.anchor.x || y !== drag.anchor.y;
     drag.range = moved && end > start ? {start, end} : undefined;
     if (type === "release") {
-      if (!drag.range) this.clear();
-      else if (this.tui instanceof TuiAltScreen && this.tui.getCopyOnSelect()) {
-        this.copy();
+      drag.anchor = undefined;
+      if (drag.range) {
+        this.autoCopy();
+      } else {
+        this.clear();
       }
     }
     return {handled: true, render: true};
+  }
+
+  private autoCopy() {
+    if (this.tui instanceof TuiAltScreen && this.tui.getCopyOnSelect()) {
+      this.copy();
+    }
   }
 }

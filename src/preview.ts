@@ -11,6 +11,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import type {Picture} from "./draft.js";
+import {temporaryName} from "./paths.js";
 
 type Cached = {
   dimensions: ImageDimensions | null;
@@ -69,7 +70,7 @@ export function preview(
   const space =
     width - visibleWidth(label) - visibleWidth(size) - (size ? 7 : 2);
   const name =
-    picture.path && space > 0
+    picture.path && space > 0 && !temporaryName(picture.path)
       ? truncateToWidth(replaceControlCharacters(basename(picture.path)), space)
       : "";
   const details = [name, size].filter(Boolean).join("  ·  ");

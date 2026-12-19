@@ -12,17 +12,18 @@ reuse messages.**
 - Keep large pastes compact. Paste the same text again to expand it in place.
 - Click near the edge of a long draft to reveal the lines beyond it.
 - Set a draft aside, ask a side question and restore the draft with a click.
-- Undo edits to text, pastes and attachments, or recover a draft cleared with
-  `Ctrl+C`.
-- Keep Pi's theme, familiar shortcuts, autocomplete and external editor.
+- Click Undo to reverse an edit or recover a draft cleared with `Ctrl+C`.
+- Edit the full text in your external editor without losing attachments.
+- Keep Pi's theme, familiar shortcuts and autocomplete.
 
 ### Image attachments
 
 - Paste screenshots, drop files or paste a list of image paths.
+- Choose which paths in pasted text or external edits become attachments.
 - Preview an image by clicking its inline label or moving the cursor onto it.
 - Copy text and images together from History or a selection in fullscreen Pi.
   Composer makes temporary copies so you can paste into another local session.
-- Send both the image and a local file path to the agent.
+- Refer to an image several times. Send it and its local path only once.
 - See which images are missing and fix them before sending.
 
 ### Message history and recall
@@ -41,8 +42,8 @@ reuse messages.**
 
 - Retrieve queued messages with their images, whether you interrupt the agent or
   let it continue.
-- Recover images from saved sessions even if the original files changed or
-  disappeared.
+- Keep attachments when you return to a message with `/tree` or `/fork`.
+- Recover saved images even if the original files changed or disappeared.
 
 ### Integration
 

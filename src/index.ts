@@ -1,23 +1,47 @@
+import {hash} from "node:crypto";
 import {
   type ExtensionAPI,
   type ExtensionContext,
   parseSkillBlock,
 } from "@earendil-works/pi-coding-agent";
+import type {TUI} from "@earendil-works/pi-tui";
+import type {Draft} from "./draft.js";
 import {Composer} from "./editor.js";
 import {saveInvocation} from "./history.js";
 import {visiblePrompt} from "./message.js";
 
+// Pi replaces the extension instance on fork but keeps the terminal. Only a
+// confirmed shutdown can pass the selected entry to the destination editor.
+const forks = new WeakMap<TUI, {file?: string; text: string; draft: Draft}>();
+
+function messageText(
+  content: string | readonly ({type: "text"; text: string} | {type: "image"})[],
+) {
+  if (typeof content === "string") return content;
+  return content
+    .filter((p) => p.type === "text")
+    .map((p) => p.text)
+    .join("");
+}
+
 export default function composer(pi: ExtensionAPI) {
   let editor: Composer | undefined;
   let target: string | undefined;
+  let terminal: TUI | undefined;
+  let forkId: string | undefined;
 
   // Live Markdown has no entry ID. Remember only text backed by image blocks.
   const live = new Set<string>();
   let context: ExtensionContext | undefined;
   pi.registerMarkdownTransformer(
     (text, {messageId}) => {
+      if (!text.includes("Image paths (Pi Composer):")) return text;
       if (!messageId) {
-        return visiblePrompt(text, live.has(text), context?.ui.theme);
+        return visiblePrompt(
+          text,
+          live.has(hash("sha256", text)),
+          context?.ui.theme,
+        );
       }
       const entry = context?.sessionManager.getEntry(messageId);
       const content =
@@ -32,16 +56,42 @@ export default function composer(pi: ExtensionAPI) {
     },
     {messageTypes: ["user"]},
   );
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", (event, ctx) => {
     if (ctx.mode !== "tui") return;
     context = ctx;
+    live.clear();
     ctx.ui.setEditorComponent((tui, theme, keys) => {
+      terminal = tui;
       editor?.close();
       editor = new Composer(tui, theme, keys, ctx, () => pi.getCommands());
       return editor;
     });
+    // Pi first copies the previous editor's text, then writes selectedText.
+    if (!terminal || !editor) return;
+    const fork = forks.get(terminal);
+    forks.delete(terminal);
+    if (
+      event.reason === "fork" &&
+      fork &&
+      fork.file === ctx.sessionManager.getSessionFile()
+    ) {
+      editor.fork = fork;
+    }
   });
-  pi.on("session_shutdown", () => {
+  pi.on("session_before_fork", ({entryId, position}) => {
+    forkId = position === "before" ? entryId : undefined;
+  });
+  pi.on("session_shutdown", async ({reason, targetSessionFile}, ctx) => {
+    if (reason === "fork" && terminal && forkId && editor) {
+      const entry = ctx.sessionManager.getEntry(forkId);
+      if (entry?.type === "message" && entry.message.role === "user") {
+        const text = messageText(entry.message.content);
+        const draft = await editor.entry(forkId);
+        if (draft) forks.set(terminal, {file: targetSessionFile, text, draft});
+      }
+    }
+    forkId = undefined;
+    terminal = undefined;
     editor?.close();
     editor = undefined;
     target = undefined;
@@ -55,31 +105,26 @@ export default function composer(pi: ExtensionAPI) {
     if (result?.action === "restore") {
       editor?.restoreRejected(result.draft);
       ctx.ui.notify(
-        "Attachment references changed. Review the restored draft before sending.",
+        "Could not confirm attachment delivery. Review the restored draft before sending.",
         "error",
       );
       return {action: "handled"};
     }
     return result;
   });
-  pi.on("before_agent_start", (event) => {
-    if (event.messageType === "user") editor?.submissions.started(event.prompt);
-  });
   pi.on("message_start", ({message}, ctx) => {
     if (!editor || message.role !== "user") return;
     const {content} = message;
-    const text =
-      typeof content === "string"
-        ? content
-        : content
-            .filter((p) => p.type === "text")
-            .map((p) => p.text)
-            .join("");
+    const text = messageText(content);
     const count =
       typeof content === "string"
         ? 0
         : content.filter((p) => p.type === "image").length;
-    if (count) live.add(parseSkillBlock(text)?.userMessage ?? text);
+    if (text.includes("Image paths (Pi Composer):")) {
+      const key = hash("sha256", parseSkillBlock(text)?.userMessage ?? text);
+      if (count) live.add(key);
+      else live.delete(key);
+    }
     const delivered = editor.recorded(text, count);
     if (delivered) saveInvocation(pi, delivered.draft, message.timestamp, text);
     if (delivered?.omitted) {
@@ -90,8 +135,8 @@ export default function composer(pi: ExtensionAPI) {
     }
   });
 
-  pi.on("agent_settled", () => {
-    editor?.submissions.clearText();
+  pi.on("agent_settled", (_event, ctx) => {
+    if (!ctx.hasPendingMessages()) editor?.submissions.release("settled");
   });
 
   pi.on("session_before_tree", ({preparation}) => {

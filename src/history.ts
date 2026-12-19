@@ -221,7 +221,11 @@ function deferred(
 }
 
 type Header = {id: string; cwd: string};
-type Saved = {stamp: string; header: Header; batches?: Prompt[][]};
+type Saved = {
+  stamp: string;
+  header: Header;
+  contents?: {project: string; batches: Prompt[][]};
+};
 type SessionFile = {
   path: string;
   stamp: string;
@@ -271,15 +275,15 @@ async function* readSession(
   file: SessionFile,
   signal: AbortSignal,
   identify: (header: Header) => Promise<Session | undefined>,
-  next: Map<string, Saved> | undefined,
+  saved: Map<string, Saved>,
 ) {
   const {path, stamp, cached} = file;
   // Checkout membership can change independently of the session file.
   if (cached) {
-    next?.set(path, cached);
-    if (!(await identify(cached.header))) return;
-    if (cached.batches) {
-      yield* cached.batches;
+    const current = await identify(cached.header);
+    if (!current) return;
+    if (cached.contents?.project === current.project) {
+      yield* cached.contents.batches;
       return;
     }
   }
@@ -296,7 +300,7 @@ async function* readSession(
       const header = sessionHeader(parse(line));
       if (!header) return;
       session = await identify(header);
-      next?.set(path, {stamp, header, batches: session ? batches : undefined});
+      saved.set(path, {stamp, header});
       if (!session) return;
       continue;
     }
@@ -321,6 +325,11 @@ async function* readSession(
     const last = batch.toReversed();
     batches.push(last);
     yield last;
+  }
+  // Never publish a partial session if the picker changes scope mid-read.
+  if (session && !signal.aborted) {
+    const {id, cwd, project} = session;
+    saved.set(path, {stamp, header: {id, cwd}, contents: {project, batches}});
   }
 }
 
@@ -356,12 +365,12 @@ async function savedSession(
 
 async function sessionFile(
   path: string,
-  saved: Map<string, Saved> | undefined,
+  saved: Map<string, Saved>,
 ): Promise<SessionFile | undefined> {
   const info = await stat(path, {bigint: true});
   if (!info.isFile()) return;
   const stamp = `${info.ino}:${info.size}:${info.ctimeNs}:${info.mtimeNs}`;
-  const cached = saved?.get(path);
+  const cached = saved.get(path);
   const size = Number(info.size);
   if (cached?.stamp === stamp) return {path, stamp, size, cached};
   // Read enough for the header in parallel. Don't stream other projects.
@@ -380,7 +389,7 @@ async function* files(
   dir: string,
   scope: Scope,
   signal: AbortSignal,
-  saved: Map<string, Saved> | undefined,
+  saved: Map<string, Saved>,
 ) {
   const root = dir || join(getAgentDir(), "sessions");
   const dirs = [root];
@@ -421,7 +430,7 @@ async function* files(
 }
 
 export class History {
-  private saved = new Map<string, Saved>();
+  private readonly saved = new Map<string, Saved>();
 
   constructor(
     private readonly ctx: ExtensionContext,
@@ -480,7 +489,7 @@ export class History {
     if (signal.aborted) return;
 
     const projects = new Map([[this.ctx.cwd, root]]);
-    const next = all ? undefined : new Map<string, Saved>();
+    const seen = new Set<string>();
     const sessionFor = async (header: Header) => {
       if (scope === "directory" && header.cwd !== this.ctx.cwd) return;
       return savedSession(
@@ -494,20 +503,31 @@ export class History {
       manager.getSessionDir(),
       scope,
       signal,
-      all ? undefined : this.saved,
+      this.saved,
     )) {
       if (file.path === manager.getSessionFile()) continue;
+      seen.add(file.path);
       try {
-        for await (const batch of readSession(file, signal, sessionFor, next)) {
+        for await (const batch of readSession(
+          file,
+          signal,
+          sessionFor,
+          this.saved,
+        )) {
           if (signal.aborted) return;
           yield batch;
         }
       } catch (error) {
-        next?.delete(file.path);
+        if (signal.aborted) return;
+        this.saved.delete(file.path);
         // A session can disappear or become unreadable during discovery.
         if (!(object(error) && typeof error.code === "string")) throw error;
       }
     }
-    if (next && !signal.aborted) this.saved = next;
+    if (scope !== "directory" && !signal.aborted) {
+      for (const path of this.saved.keys()) {
+        if (!seen.has(path)) this.saved.delete(path);
+      }
+    }
   }
 }

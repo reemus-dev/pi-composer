@@ -1,8 +1,7 @@
 import {execFile} from "node:child_process";
-import {hash} from "node:crypto";
-import {mkdtemp, readFile, stat, writeFile} from "node:fs/promises";
-import {homedir, tmpdir} from "node:os";
-import {isAbsolute, join, resolve} from "node:path";
+import {readFile, stat} from "node:fs/promises";
+import {homedir} from "node:os";
+import {isAbsolute, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {
   convertToPng,
@@ -16,17 +15,169 @@ import {
   type Part,
   type Picture,
 } from "./draft.js";
-import {clean} from "./transfer.js";
+import {readSnapshot, SNAPSHOT, snapshotPath} from "./paths.js";
 
-export {preview} from "./preview.js";
+export class PasteError extends Error {
+  readonly text: string;
+
+  constructor(text: string, message: string, cause?: unknown) {
+    super(message, {cause});
+    this.text = text;
+  }
+}
 
 const IMAGE_NAME = /\.(?:png|jpe?g|webp|gif|bmp)$/iu;
 type FileToken = {path: string; start: number; end: number};
+export type Candidate = FileToken & {picture: Picture};
 
-function localPath(cwd: string, name: string) {
+function localPath(cwd: string, raw: string) {
+  let name = raw;
+  if (raw.startsWith("'") && raw.endsWith("'")) {
+    name = raw.slice(1, -1).replaceAll("'\\''", "'");
+  } else if (raw.startsWith('"') && raw.endsWith('"')) {
+    name = raw.slice(1, -1).replaceAll(/\\(["\\$`])/gu, "$1");
+  } else {
+    name = raw.replaceAll(/\\([^\w])/gu, "$1");
+  }
+  if (!name || /\p{Cc}/u.test(name) || /^(?:\/\/|\\\\|[^\s/]+:)/u.test(name)) {
+    return;
+  }
   return name.startsWith("~/")
     ? resolve(homedir(), name.slice(2))
     : resolve(cwd, name);
+}
+
+// Limit reuse to a single paste, scan or copy.
+function oncePerKey<T, R>(
+  read: (value: T) => Promise<R>,
+  key: (value: T) => string,
+) {
+  const pending = new Map<string, Promise<R>>();
+  return (value: T) => {
+    const id = key(value);
+    const result = pending.get(id) ?? read(value);
+    pending.set(id, result);
+    return result;
+  };
+}
+
+async function pictureAt(
+  path: string,
+  signal?: AbortSignal,
+): Promise<Picture | undefined> {
+  if (path.matchAll(SNAPSHOT).next().value?.[0] === path) {
+    return readSnapshot(path);
+  }
+  const mimeType = await detectSupportedImageMimeTypeFromFile(path);
+  if (mimeType) {
+    return {
+      type: "image",
+      data: await readFile(path, {encoding: "base64", signal}),
+      mimeType,
+      path,
+    };
+  }
+}
+
+function remoteToken(text: string, end: number) {
+  const token =
+    text
+      .slice(Math.max(0, end - 4096), end)
+      .split(/\s/u)
+      .at(-1) ?? "";
+  return /:\/\/|^(?:[('"<]*\/\/|\\\\)|^[^/]+@[^/]+:/u.test(token);
+}
+
+async function wholeFile(cwd: string, raw: string) {
+  if (!/\s/u.test(raw) || raw.includes("://")) return;
+  const path = localPath(cwd, raw);
+  if (path && (await stat(path).catch(() => {}))?.isFile()) return path;
+}
+
+// A quoted or explicit path owns its spaces, even if the file is missing.
+function mentionStarts(text: string, previous: number, end: number) {
+  const from = Math.max(previous, end - 4096);
+  const line = from + text.slice(from, end).lastIndexOf("\n") + 1;
+  const starts = text.slice(line, end).matchAll(/(?<!\\)[\s([{<,=`](?=\S)/gu);
+  const offsets = [line, ...Array.from(starts, (m) => line + m.index + 1)];
+
+  const quote = text.charAt(end);
+  if (quote === '"' || quote === "'") {
+    const opening = offsets.findLast((at) => text.charAt(at) === quote);
+    if (opening !== undefined) return [opening];
+  }
+  const explicit = offsets.findLast((at) =>
+    /^[^\s/]*\//u.test(text.slice(at, end)),
+  );
+  if (explicit !== undefined) return [explicit];
+  // Bound filesystem probes for a long line of prose.
+  if (offsets.length > 32) offsets.splice(1, offsets.length - 32);
+  return offsets;
+}
+
+function mention(
+  text: string,
+  cwd: string,
+  start: number,
+  extensionEnd: number,
+): FileToken | undefined {
+  const quote = text.charAt(start);
+  const quoted =
+    (quote === "'" || quote === '"') && text.charAt(extensionEnd) === quote;
+  const end = quoted ? extensionEnd + 1 : extensionEnd;
+  const raw = text.slice(start, end);
+  if (raw.includes("://")) return;
+  const path = localPath(cwd, raw);
+  if (path) return {start, end, path};
+}
+
+// Work back from each extension to include spaces without swallowing prose.
+// Offsets cover the original spelling, including shell escapes and quotes.
+export async function candidates(
+  text: string,
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<Candidate[]> {
+  if (signal?.aborted) return [];
+  const result: Candidate[] = [];
+  const read = oncePerKey(
+    async (path: string) => {
+      if ((await stat(path)).isFile() && !signal?.aborted) {
+        return pictureAt(path, signal);
+      }
+    },
+    (path) => path,
+  );
+  const raw = text.trim();
+  const whole = IMAGE_NAME.test(raw) ? await wholeFile(cwd, raw) : undefined;
+  if (whole && !signal?.aborted) {
+    const picture = await read(whole).catch(() => {});
+    const start = text.indexOf(raw);
+    return picture && !signal?.aborted
+      ? [{start, end: start + raw.length, path: whole, picture}]
+      : [];
+  }
+  const endings =
+    /\.(?:png|jpe?g|webp|gif|bmp)(?=$|[\s'",;:!?)\]}>«»\u0060]|\.(?:\s|$))/giu;
+  let previous = 0;
+  for (const match of text.matchAll(endings)) {
+    if (signal?.aborted) return [];
+    const end = match.index + match[0].length;
+    const starts = mentionStarts(text, previous, end);
+    previous = end;
+    if (remoteToken(text, end)) continue;
+    for (const start of starts) {
+      const file = mention(text, cwd, start, end);
+      if (!file) continue;
+      const picture = await read(file.path).catch(() => {});
+      if (signal?.aborted) return [];
+      if (!picture) continue;
+      result.push({...file, picture});
+      previous = file.end;
+      break;
+    }
+  }
+  return result;
 }
 
 async function parsePaths(text: string, cwd: string) {
@@ -37,35 +188,35 @@ async function parsePaths(text: string, cwd: string) {
     const raw = line[0].trim();
     if (!raw) continue;
     const offset = line.index + line[0].indexOf(raw);
-    const path = localPath(cwd, raw);
-    if (/[\s'"\\]/u.test(raw) && (await stat(path).catch(() => {}))) {
-      files.push({path, start: offset, end: offset + raw.length});
+    const whole = await wholeFile(cwd, raw);
+    if (whole) {
+      files.push({path: whole, start: offset, end: offset + raw.length});
       continue;
     }
-
-    // Terminal drops commonly quote a path or escape its spaces with backslashes.
-    const token = /(?:'([^']+)'|"([^"]+)"|(?:\\.|[^\s'"\\])+)(?=\s|$)/guy;
+    const token =
+      /(?:'(?:'\\''|[^'])*'|"(?:\\.|[^"\\])*"|(?:\\.|[^\s\\])+)(?=\s|$)/guy;
     let at = 0;
     while (at < raw.length) {
       token.lastIndex = at;
       const match = token.exec(raw);
       if (!match) return;
-      const name =
-        match[1] ??
-        match[2] ??
-        match[0].replaceAll(/\\([\s'"()\\$&;#])/gu, "$1");
-      if (
-        !isAbsolute(name) &&
-        !/^(?:~|\.\.?)\//u.test(name) &&
-        !/\.[\w-]+$/u.test(name)
-      ) {
+      let name = match[0];
+      let path = localPath(cwd, name);
+      if (!path) return;
+      // Finder also supplies unquoted names with spaces. Extend only to a real file.
+      if (!/\.[\w-]+['"]?$/u.test(name) && token.lastIndex < raw.length) {
+        const rest = raw.slice(at).match(/^.*?\.[\w-]+(?=\s|$)/u)?.[0];
+        const longer = rest && (await wholeFile(cwd, rest));
+        if (rest && longer) {
+          name = rest;
+          path = longer;
+          token.lastIndex = at + name.length;
+        }
+      }
+      if (!/^(?:['"]|~?\/|\.\.?\/)/u.test(name) && !/\.[\w-]+$/u.test(name)) {
         return;
       }
-      files.push({
-        path: localPath(cwd, name),
-        start: offset + at,
-        end: offset + token.lastIndex,
-      });
+      files.push({path, start: offset + at, end: offset + token.lastIndex});
       at = token.lastIndex;
       while (at < raw.length && /\s/u.test(raw.charAt(at))) at++;
     }
@@ -73,41 +224,57 @@ async function parsePaths(text: string, cwd: string) {
   return files;
 }
 
+function hasArguments(text: string, start: number, end: number) {
+  return (
+    /(?:^|[\r\n])[ \t]*$/u.test(text.slice(0, start)) &&
+    /^[ \t]+\S/u.test(text.slice(end))
+  );
+}
+
 async function capture(
   text: string,
   files: FileToken[],
+  source: "text" | "files",
 ): Promise<Draft | undefined> {
   const draft: Part[] = [];
+  const read = oncePerKey(pictureAt, (path) => path);
   let at = 0;
   for (const {path, start, end} of files) {
     try {
-      const info = await stat(path);
-      if (!info.isFile()) continue;
-      const mimeType = await detectSupportedImageMimeTypeFromFile(path);
-      if (!mimeType) {
+      const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
+        if (
+          source === "files" ||
+          (error.code !== "ENOENT" &&
+            error.code !== "ENOTDIR" &&
+            error.code !== "ENAMETOOLONG")
+        ) {
+          throw error;
+        }
+      });
+      // An executable or unresolved dotted command (python3.12) isn't a drop.
+      if (
+        source === "text" &&
+        hasArguments(text, start, end) &&
+        (info ? (info.mode & 0o111) !== 0 : !IMAGE_NAME.test(path))
+      ) {
+        return;
+      }
+      if (!info?.isFile()) continue;
+      const picture = await read(path);
+      if (!picture) {
         if (IMAGE_NAME.test(path)) {
           throw new TypeError("Unsupported image format");
         }
-        // An executable followed by a path looks like a command, not a drop.
-        if (
-          start === 0 &&
-          (info.mode & 0o111) !== 0 &&
-          /[ \t]/u.test(text.charAt(end))
-        ) {
-          return;
-        }
         continue;
       }
-      const data = await readFile(path, "base64");
       if (start > at) draft.push(text.slice(at, start));
-      draft.push({type: "image", data, mimeType, path});
+      draft.push(picture);
       at = end;
     } catch (cause) {
-      // An unresolved dotted token may be a command (e.g. python3.12).
-      if (!IMAGE_NAME.test(path)) return;
-      throw new Error(
+      throw new PasteError(
+        text,
         `Cannot attach ${path}. Check that it is a readable, supported image and paste again.`,
-        {cause},
+        cause,
       );
     }
   }
@@ -127,27 +294,10 @@ export async function pastedPaths(
     return;
   }
   const files = await parsePaths(text, cwd);
-  if (files) return capture(text, files);
+  if (files) return capture(text, files, "text");
 }
 
 // ─── Clipboard ───
-
-// A bare path works outside Composer too. Only our private snapshots are
-// references inside prose. A regular filename in a log stays literal.
-// Profiles (including the demo) can have different TMPDIR values.
-const COPY_DIR = process.platform === "win32" ? tmpdir() : "/tmp";
-const COPY_ROOT = join(COPY_DIR, "pi-composer-").replaceAll(
-  /[.*+?^${}()|[\]\\]/gu,
-  "\\$&",
-);
-const COPY_PATH = new RegExp(
-  `${COPY_ROOT}[a-zA-Z0-9]{6}[/\\\\]copy-([a-f0-9]{16})\\.(png|jpeg|gif|webp|bmp)`,
-  "gu",
-);
-
-function fingerprint(bytes: Buffer) {
-  return hash("sha256", bytes).slice(0, 16);
-}
 
 // A slow History read must not overwrite a later selection.
 let copying = Promise.resolve();
@@ -159,6 +309,7 @@ export function copyDraft(read: () => Draft | Promise<Draft>) {
 }
 
 async function writeDraft(draft: Draft) {
+  const copy = oncePerKey(snapshotPath, (picture) => picture.data);
   const pieces = await Promise.all(
     draft.map(async (part) => {
       if (typeof part === "string") return part;
@@ -166,40 +317,32 @@ async function writeDraft(draft: Draft) {
       if (part.type === "missing") {
         throw new Error("Cannot copy a missing image.");
       }
-      const bytes = Buffer.from(part.data, "base64");
-      return temporaryImage(
-        bytes,
-        part.mimeType,
-        COPY_DIR,
-        `copy-${fingerprint(bytes)}`,
-      );
+      return copy(part);
     }),
   );
   await copyToClipboard(pieces.join(""));
 }
 
+export async function* copies(text: string) {
+  const read = oncePerKey(readSnapshot, (path) => path);
+  for (const match of text.matchAll(SNAPSHOT)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (remoteToken(text, end)) continue;
+    const part = (await read(match[0])) ?? {type: "missing" as const};
+    yield {start, end, part};
+  }
+}
+
 export async function pastedText(text: string, cwd: string) {
   const parts: Part[] = [];
   let start = 0;
-  for (const match of text.matchAll(COPY_PATH)) {
-    const path = match[0];
-    const file = await stat(path).catch(() => {});
-    const bytes = file?.isFile()
-      ? await readFile(path).catch(() => {})
-      : undefined;
-    parts.push(clean(text.slice(start, match.index)));
-    if (bytes && fingerprint(bytes) === match[1]) {
-      parts.push({
-        type: "image",
-        data: bytes.toString("base64"),
-        mimeType: `image/${match[2]}`,
-        path,
-      });
-    } else parts.push({type: "missing"});
-    start = match.index + path.length;
+  for await (const copy of copies(text)) {
+    parts.push(text.slice(start, copy.start), copy.part);
+    start = copy.end;
   }
   if (start) {
-    return {text: "", draft: joinDraft(parts, [clean(text.slice(start))])};
+    return {text: "", draft: joinDraft(parts, [text.slice(start)])};
   }
   return {text, draft: await pastedPaths(text, cwd)};
 }
@@ -226,8 +369,9 @@ async function waylandClipboard(): Promise<NativeClipboard | undefined> {
     ?.toString()
     .split(/\r?\n/u);
   if (!types) return;
-  const read = (type: string) =>
-    pasteCommand("wl-paste", "--no-newline", "--type", type);
+  const read = async (type: string) =>
+    (await pasteCommand("wl-paste", "--no-newline", "--type", type)) ??
+    unavailable();
   return {
     async getFilePaths() {
       if (!types.includes("text/uri-list")) return null;
@@ -265,7 +409,8 @@ async function pixels(bytes: Uint8Array): Promise<Picture> {
 }
 
 function unavailable(): never {
-  throw new Error(
+  throw new PasteError(
+    "",
     "Clipboard unavailable. Paste text or drop image paths in the editor.",
   );
 }
@@ -273,6 +418,19 @@ function unavailable(): never {
 export async function clipboard(
   cwd: string,
 ): Promise<{text: string; draft?: Draft} | undefined> {
+  try {
+    return await readClipboard(cwd);
+  } catch (cause) {
+    if (cause instanceof PasteError) throw cause;
+    throw new PasteError(
+      "",
+      cause instanceof Error ? cause.message : "Cannot paste clipboard.",
+      cause,
+    );
+  }
+}
+
+async function readClipboard(cwd: string) {
   await copying;
   const native = (await waylandClipboard()) ?? getNativeClipboard();
   // Fall through on absent formats, not failed transfers: Enter may already be queued.
@@ -286,7 +444,7 @@ export async function clipboard(
       start = end + 1;
       return file;
     });
-    return {text: raw, draft: await capture(raw, files)};
+    return {text: raw, draft: await capture(raw, files, "files")};
   }
   const bytes = await native?.getImage().catch(unavailable);
   if (bytes) {
@@ -299,33 +457,4 @@ export async function clipboard(
   }
   if (text === undefined) unavailable();
   if (text) return pastedText(text, cwd);
-}
-
-// ─── Submission ───
-
-export async function imagePath(picture: Picture): Promise<string> {
-  const {path, data, mimeType} = picture;
-  const bytes = Buffer.from(data, "base64");
-  if (path && isAbsolute(path)) {
-    const info = await stat(path).catch(() => {});
-    if (info?.isFile() && info.size === bytes.length) {
-      const original = await readFile(path).catch(() => {});
-      if (original?.equals(bytes)) return path;
-    }
-  }
-  return temporaryImage(bytes, mimeType, tmpdir(), "image");
-}
-
-async function temporaryImage(
-  bytes: Buffer,
-  mimeType: string,
-  root: string,
-  name: string,
-) {
-  const extension = /^image\/(png|jpeg|gif|webp|bmp)$/u.exec(mimeType)?.[1];
-  if (!extension) throw new TypeError("Unsupported image format.");
-  const directory = await mkdtemp(join(root, "pi-composer-"));
-  const file = join(directory, `${name}.${extension}`);
-  await writeFile(file, bytes, {mode: 0o600, flag: "wx"});
-  return file;
 }

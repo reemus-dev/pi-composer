@@ -6,6 +6,7 @@ import {test} from "node:test";
 import {type Draft, type Picture, plain} from "../src/draft.js";
 import {pastedPaths} from "../src/media.js";
 import {recorded, Submissions, visiblePrompt} from "../src/message.js";
+import {externalEdit} from "../src/transfer.js";
 
 const png: Picture = {
   type: "image",
@@ -20,7 +21,7 @@ async function file(dir: string, name: string) {
 }
 
 async function submit(queue: Submissions, draft: Draft) {
-  const text = await queue.prepare(draft);
+  const text = queue.submit(await queue.prepare(draft), true, (raw) => raw);
   const input = queue.input({type: "input", source: "interactive", text});
   assert.ok(input?.action === "transform");
   assert.equal(input.images?.length, 1);
@@ -34,6 +35,11 @@ await test("path-only paste attaches images, a dotted command stays literal", as
     await pastedPaths(`python3.12 ${image.path}`, dir.path),
     undefined,
   );
+  assert.equal(await pastedPaths("not-here.png", dir.path), undefined);
+  const dropped = await file(dir.path, "shot [1].png");
+  assert.deepEqual(await pastedPaths(String.raw`shot\ \[1\].png`, dir.path), [
+    dropped,
+  ]);
   await writeFile(join(dir.path, "notes.txt"), "notes");
   assert.deepEqual(await pastedPaths(`notes.txt ${image.path}`, dir.path), [
     "notes.txt ",
@@ -47,6 +53,8 @@ await test("a quoted path list is text, including when embedded before a real im
   const queue = new Submissions(() => []);
   const quote = await submit(queue, ["Check ", image]);
   assert.deepEqual(recorded(quote, []), [quote]);
+  const literal = "Copied warning:\n\n[Image omitted: unsupported image]";
+  assert.deepEqual(recorded(literal, []), [literal]);
   assert.equal(visiblePrompt(quote, false), quote);
   const draft = [quote + "\n\nReal: ", image];
   const text = await submit(queue, draft);
@@ -93,6 +101,128 @@ await test("queue order wins over send order, rewritten text never silently lose
   const message = await submit(queue, ["Check ", a]);
   const rewritten = queue.retrieve(message.replace("Check", "Review"), []);
   assert.match(plain(rewritten), /^Review .*\[missing image 1\]$/su);
+});
+
+await test("distinct pixels are sent once while real references survive split literal labels", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "references-"));
+  const first = await file(dir.path, "first.png");
+  const same = await file(dir.path, "same.png");
+  const second = {...png, data: "YWJj", path: join(dir.path, "other.png")};
+  await writeFile(second.path, second.data, "base64");
+  const paste = {type: "paste", text: "1] not an attachment\n"} as const;
+  const draft = [
+    "[Image ",
+    paste,
+    first,
+    " then ",
+    second,
+    " [Image 1] ",
+    same,
+  ];
+  const queue = new Submissions(() => []);
+  const text = queue.submit(await queue.prepare(draft), true, (raw) => raw);
+  const result = queue.input({type: "input", source: "interactive", text});
+  assert.ok(result?.action === "transform");
+  assert.deepEqual(
+    result.images?.map((image) => image.data),
+    [first.data, second.data],
+  );
+  assert.equal(
+    visiblePrompt(result.text, true),
+    "[Image 1] not an attachment\n[Image 1] then [Image 2] [Image 1] [Image 1]",
+  );
+  assert.deepEqual(recorded(result.text, [png, second]), [
+    "[Image " + paste.text,
+    first,
+    " then ",
+    second,
+    " [Image 1] ",
+    first,
+  ]);
+  assert.deepEqual(queue.retrieve(result.text, []), draft);
+});
+
+await test("a failed compaction batch restores each attachment once and never resends a processed receipt", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "flush-"));
+  const image = await file(dir.path, "a.png");
+  const queue = new Submissions(() => []);
+  const held = async (draft: Draft) =>
+    queue.submit(await queue.prepare(draft), true, (raw) => raw);
+  const flush = (text: string) =>
+    queue.input({type: "input", source: "interactive", text});
+  const a = await held(["A ", image]);
+  const b = await held(["B ", image]);
+  assert.equal(flush(a)?.action, "transform");
+  const transformed = flush(b);
+  assert.ok(transformed?.action === "transform");
+  queue.release("settled");
+  assert.deepEqual(
+    queue.retrieve(`${transformed.text}\n\n${a}\n\n${b}\n\ntail`, ["tail"]),
+    ["B ", image, "\n\nA ", image, "\n\ntail"],
+  );
+  const original = await held(["Original ", image]);
+  const delivery = flush(original);
+  assert.ok(delivery?.action === "transform");
+  const quotation = await held([`${delivery.text}\n\nAlso `, image]);
+  assert.deepEqual(queue.retrieve(`${original}\n\n${quotation}`, []), [
+    "Original ",
+    image,
+    `\n\n${delivery.text}\n\nAlso `,
+    image,
+  ]);
+  const c = await held(["C ", image]);
+  assert.equal(flush(c)?.action, "transform");
+  assert.deepEqual(flush(c), {action: "restore", draft: ["C ", image]});
+  const d = await held(["D ", image]);
+  const sent = flush(d);
+  assert.ok(sent?.action === "transform");
+  queue.delivered(sent.text, 1);
+  assert.equal(flush(d)?.action, "handled");
+});
+
+await test("queue retrieval never borrows an idle or settled submission's pixels", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "identity-"));
+  const image = await file(dir.path, "a.png");
+  const queue = new Submissions(() => []);
+  const current = ["Check ", image];
+  const first = queue.submit(await queue.prepare(current), false, (raw) => raw);
+  const idle = queue.input({type: "input", source: "interactive", text: first});
+  assert.ok(idle?.action === "transform");
+  const changed = {...image, data: "YWJj"};
+  await writeFile(image.path, changed.data, "base64");
+  const next = ["Check ", changed];
+  const steer = await submit(queue, next);
+  assert.notEqual(steer, idle.text);
+  assert.deepEqual(queue.retrieve(steer, []), next);
+  assert.equal(queue.delivered(idle.text, 1)?.draft, current);
+  const later = await submit(queue, next);
+  queue.release("settled");
+  assert.deepEqual(queue.retrieve(later, []), [later]);
+});
+
+await test("external editing preserves a paste and captured image, not a literal path or changed file", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "external-"));
+  const image = await file(dir.path, "old.png");
+  const next = await file(dir.path, "new.png");
+  const paste = {type: "paste", text: "line\n".repeat(12)} as const;
+  const edit = await externalEdit([image, ` literal ${image.path}\n`, paste]);
+  const before = edit.text.slice(0, -1);
+  assert.equal(await edit.read(before, dir.path), undefined);
+  const ref = before.split(" literal")[0];
+  await writeFile(image.path, "changed");
+  const moved = ref?.replace("(<", "(").replace(">)", ")");
+  const result = await edit.read(
+    `edited ${before}${moved} and ${next.path}`,
+    dir.path,
+  );
+  assert.ok(result);
+  assert.deepEqual(
+    result.items.map((item) => item.path),
+    [next.path],
+  );
+  const kept = ["edited ", image, ` literal ${image.path}\n`, paste, image];
+  assert.deepEqual(result.apply(new Set()), [...kept, ` and ${next.path}`]);
+  assert.deepEqual(result.apply(new Set([0])), [...kept, " and ", next]);
 });
 
 await test("skills round-trip through Pi expansion and templates keep image paths out of arguments", async () => {

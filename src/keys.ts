@@ -2,7 +2,7 @@ import type {KeybindingsManager} from "@earendil-works/pi-coding-agent";
 import {decodePrintableKey, matchesKey} from "@earendil-works/pi-tui";
 import {replace, slice} from "./draft.js";
 import type {Editing} from "./editing.js";
-import {clean} from "./transfer.js";
+import {clean} from "./text.js";
 
 const MOVES = [
   ["tui.editor.cursorLeft", "char", true],
@@ -87,22 +87,23 @@ export function enter(
   keys: KeybindingsManager,
   editing: Editing,
 ) {
+  const submit = keys.matches(data, "tui.input.submit");
   const newline =
-    keys.matches(data, "tui.input.newLine") ||
-    data === "\n" ||
-    data === "\u001B\r" ||
-    data === "\u001B[13;2~";
-  if (!newline && !keys.matches(data, "tui.input.submit")) return;
+    !submit &&
+    (keys.matches(data, "tui.input.newLine") ||
+      ((data === "\n" || data === "\u001B\r" || data === "\u001B[13;2~") &&
+        keys.getUserBindings()["tui.input.newLine"] === undefined));
+  if (!newline && !submit) return;
   const {draft, cursor} = editing.current;
   const escaped = cursor > 0 && slice(draft, cursor - 1, cursor)[0] === "\\";
+  if (escaped && submit) return replace(draft, cursor - 1, cursor, ["\n"]);
   if (
     escaped &&
-    (!newline ||
-      (matchesKey(data, "enter") &&
-        keys.getKeys("tui.input.submit").includes("shift+enter")))
+    matchesKey(data, "enter") &&
+    keys.getKeys("tui.input.submit").includes("shift+enter")
   ) {
     editing.apply(replace(draft, cursor - 1, cursor, []));
-    return newline ? "submit" : "newline";
+    return "submit";
   }
   return newline ? "newline" : "submit";
 }

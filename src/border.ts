@@ -2,7 +2,7 @@ import type {CustomEditor, Theme} from "@earendil-works/pi-coding-agent";
 import {visibleWidth} from "@earendil-works/pi-tui";
 import type {Editing} from "./editing.js";
 
-type Action = "stash" | "restore" | "undo";
+type Action = "stash" | "restore" | "undo" | "review";
 type Indicator = Parameters<CustomEditor["setWorkingStatusIndicator"]>[0];
 const icons =
   process.env.PI_NERD_FONTS === "1"
@@ -18,7 +18,9 @@ function hint(editing: Editing, hover?: Action) {
         ? "Append stashed draft"
         : "Restore draft";
     case "undo":
-      return "Undo clear";
+      return editing.cleared ? "Undo clear" : "Undo";
+    case "review":
+      return "";
     case undefined:
       return editing.canExpand ? "paste again to expand" : "";
   }
@@ -39,32 +41,18 @@ export class Border {
     editing: Editing,
     theme: Theme,
     rule: (s: string) => string,
+    review = "",
   ) {
     this.buttons.clear();
     const line = (n: number) => rule("─".repeat(Math.max(0, n)));
     const overflow = hidden > 0 ? ` ↑ ${hidden} more ` : "";
     const middle = Math.floor((width - visibleWidth(overflow)) / 2);
-    let left = "";
-    const status = this.indicator;
-    if (status && width > 5) {
-      const room = (overflow && middle > 5 ? middle : width) - 5;
-      let label = status.renderInBorder(room);
-      if (visibleWidth(label) > room) {
-        label = status.renderSpinnerInBorder(room);
-      }
-      if (label && visibleWidth(label) <= room) left = `${line(2)} ${label} `;
-    }
-    if (overflow && middle > visibleWidth(left)) {
-      left += line(middle - visibleWidth(left)) + rule(overflow);
-    }
-    const minimum = visibleWidth(left) + 1;
     let right = "";
-    const button = (action: Action) => {
-      const icon = icons[action];
+    const button = (action: Action, icon: string) => {
       const cells = visibleWidth(icon) + 2;
       const gap = right ? 1 : 2;
       const start = width - visibleWidth(right) - gap - cells;
-      if (start < minimum) return;
+      if (start < 1) return;
       for (let i = 0; i < cells; i++) this.buttons.set(start + i, action);
       const fg = theme.fg(action === "stash" ? "muted" : "accent", ` ${icon} `);
       right =
@@ -72,9 +60,27 @@ export class Border {
         line(gap) +
         right;
     };
-    if (editing.current.stash) button("restore");
-    else if (editing.current.draft.length > 0) button("stash");
-    if (editing.cleared) button("undo");
+    if (editing.current.stash) button("restore", icons.restore);
+    else if (editing.current.draft.length > 0) button("stash", icons.stash);
+    if (editing.canUndo) button("undo", icons.undo);
+    if (review) button("review", review);
+
+    const available = width - visibleWidth(right);
+    const center = hidden > 0 && middle + visibleWidth(overflow) < available;
+    const room = (center ? middle : available) - 5;
+    const status = this.indicator;
+    let left = "";
+    if (status && room > 0) {
+      let label = status.renderInBorder(room);
+      if (visibleWidth(label) > room) {
+        label = status.renderSpinnerInBorder(room);
+      }
+      if (label && visibleWidth(label) <= room) left = `${line(2)} ${label} `;
+    }
+    if (center && middle > visibleWidth(left)) {
+      left += line(middle - visibleWidth(left)) + rule(overflow);
+    }
+    const minimum = visibleWidth(left) + 1;
     const label = hint(editing, this.hover);
     if (
       label &&

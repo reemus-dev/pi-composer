@@ -6,8 +6,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import {type Chip, type Draft, numbered, size} from "./draft.js";
-
-const graphemes = new Intl.Segmenter();
+import {graphemes} from "./text.js";
 
 type Stop = {
   offset: number;
@@ -15,6 +14,7 @@ type Stop = {
   text: string;
   chip?: Chip["type"];
   match?: boolean;
+  source: number;
 };
 
 export type Range = {start: number; end: number};
@@ -36,11 +36,15 @@ function paint(stop: Stop, active: boolean, selected: boolean, theme: Theme) {
     return stop.match ? theme.bold(theme.fg("accent", stop.text)) : stop.text;
   }
   const color = stop.chip === "missing" ? "error" : "accent";
-  const text =
-    active && !selected
-      ? renderFakeCursor(stop.text.slice(0, 1)) + stop.text.slice(1)
-      : stop.text;
-  const chip = theme.bg("selectedBg", theme.fg(color, theme.bold(text)));
+  const style = (text: string) =>
+    theme.bg("selectedBg", theme.fg(color, theme.bold(text)));
+  // Pi suppresses the fake caret only when it immediately follows CURSOR_MARKER.
+  if (active && !selected) {
+    return (
+      renderFakeCursor(style(stop.text.slice(0, 1))) + style(stop.text.slice(1))
+    );
+  }
+  const chip = style(stop.text);
   // Keep the whole chip selected even when Pi hides the fake cursor for hardware cursors.
   return (active && selected) || stop.match ? theme.inverse(chip) : chip;
 }
@@ -54,11 +58,11 @@ export class Layout {
     width: number,
     match?: Range,
   ) {
-    this.structured = draft.some((part) => typeof part !== "string");
     const limit = Math.max(1, width - 1);
     const row: Stop[] = [];
     let column = 0;
     let wordStart = 0;
+    let labelOffset = 0;
 
     const wrap = (at = row.length) => {
       const shift = row[at]?.column ?? column;
@@ -71,24 +75,24 @@ export class Layout {
     // Only hard lines have an end stop. A soft boundary belongs to the next row.
     const finish = (offset: number) => {
       if (column === width && column > 0) wrap();
-      row.push({offset, column, text: ""});
+      row.push({offset, column, text: "", source: offset + labelOffset});
       wrap();
     };
 
-    let labelOffset = 0;
     const append = (
       offset: number,
       text: string,
       cells: number,
+      sourceLength: number,
       chip?: Chip["type"],
     ) => {
       const boundary = chip !== undefined || /^\s/u.test(text);
       if (column + cells > limit && !boundary && wordStart > 0) wrap(wordStart);
       if (column + cells > limit) wrap();
-      const stop: Stop = {offset, column, text, chip};
+      const source = offset + labelOffset;
+      const stop: Stop = {offset, column, text, chip, source};
       if (match) {
-        const from = offset + labelOffset;
-        stop.match = from < match.end && from + text.length > match.start;
+        stop.match = source < match.end && source + sourceLength > match.start;
       }
       row.push(stop);
       column += cells;
@@ -98,7 +102,7 @@ export class Layout {
     for (const {part, start, text, number} of numbered(draft)) {
       if (typeof part !== "string") {
         const label = fitLabel(text, part, number, limit);
-        append(start, label, label.length, part.type);
+        append(start, label, label.length, text.length, part.type);
         labelOffset += text.length - 1;
         continue;
       }
@@ -110,14 +114,29 @@ export class Layout {
         }
         const glyph =
           segment === "\t"
-            ? " ".repeat(Math.min(3, limit))
+            ? " ".repeat(Math.min(4, limit))
             : replaceControlCharacters(segment);
         const cells = visibleWidth(glyph);
-        if (cells === 0 || cells > limit) append(offset, "�", 1);
-        else append(offset, glyph, cells);
+        if (cells === 0 || cells > limit) {
+          append(offset, "�", 1, segment.length);
+        } else append(offset, glyph, cells, segment.length);
       }
     }
     finish(size(draft));
+    this.structured =
+      this.height > 1 ||
+      draft.some((part) => typeof part !== "string" || /[\t\r]/u.test(part));
+  }
+
+  labelOffset(row: number) {
+    return this.rows[row]?.[0]?.source;
+  }
+
+  labelRow(offset: number) {
+    return Math.max(
+      0,
+      this.rows.findLastIndex((line) => line[0]!.source <= offset),
+    );
   }
 
   get height() {

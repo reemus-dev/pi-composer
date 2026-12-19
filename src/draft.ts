@@ -70,7 +70,8 @@ export function replace(
 }
 
 export function numbered(draft: Draft) {
-  let image = 0;
+  const images = new Map<string, number>();
+  let next = 1;
   let paste = 0;
   let offset = 0;
   return draft.map((part) => {
@@ -84,9 +85,13 @@ export function numbered(draft: Draft) {
       paste++;
       return {part, start, text: `[paste #${paste} ${count}]`, number: paste};
     }
-    image++;
-    const label = part.type === "missing" ? "missing image" : "Image";
-    return {part, start, text: `[${label} ${image}]`, number: image};
+    if (part.type === "missing") {
+      const number = next++;
+      return {part, start, text: `[missing image ${number}]`, number};
+    }
+    const number = images.get(part.data) ?? next++;
+    images.set(part.data, number);
+    return {part, start, text: `[Image ${number}]`, number};
   });
 }
 

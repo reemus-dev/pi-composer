@@ -7,9 +7,7 @@ import {
   slice,
   type Snapshot,
 } from "./draft.js";
-
-const graphemes = new Intl.Segmenter(undefined, {granularity: "grapheme"});
-const words = new Intl.Segmenter(undefined, {granularity: "word"});
+import {graphemes, words} from "./text.js";
 
 type Movement = "char" | "word" | "line";
 type Change = "typing" | "killLeft" | "killRight" | "yank";
@@ -54,16 +52,20 @@ export class Editing {
   private repeat?: string;
   cleared = false;
 
+  get canUndo() {
+    return this.undoStates.length > 0;
+  }
+
   get canExpand() {
     return this.repeat !== undefined;
   }
 
   dismiss() {
     this.repeat = undefined;
-    this.cleared = false;
   }
 
   private save(before: State) {
+    this.cleared = false;
     this.undoStates.push(before);
     if (this.undoStates.length > 200) this.undoStates.shift();
   }
@@ -79,6 +81,7 @@ export class Editing {
   reset(draft: Draft = []) {
     this.current = {...end(draft), stash: this.current.stash};
     this.undoStates.length = 0;
+    this.cleared = false;
     this.last = undefined;
     this.dismiss();
   }
@@ -113,6 +116,7 @@ export class Editing {
   }
 
   undoEdit() {
+    this.cleared = false;
     const restored = this.undoStates.pop();
     if (restored) this.current = restored;
     this.last = undefined;
@@ -237,11 +241,13 @@ export class Editing {
       });
     } else if (this.repeat === text) {
       this.apply(replace(draft, cursor - 1, cursor, [text]));
+      return cursor - 1;
     } else if (text.length > 1000 || text.split("\n").length > 10) {
       this.insert([{type: "paste", text}]);
       this.repeat = text;
     } else if (text) {
       this.insert([text]);
     }
+    return cursor;
   }
 }

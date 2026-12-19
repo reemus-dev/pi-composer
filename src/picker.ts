@@ -15,8 +15,10 @@ import {
 import {type Draft, numbered} from "./draft.js";
 import {type History, newest, type Prompt} from "./history.js";
 import {Layout} from "./layout.js";
-import {copyDraft, preview} from "./media.js";
+import {copyDraft} from "./media.js";
+import {preview} from "./preview.js";
 import type {Selection, Surface} from "./selection.js";
+import {escapePattern} from "./text.js";
 
 type Choice = {draft: Draft; replace: boolean} | undefined;
 type Action = "append" | "replace" | "copy";
@@ -79,7 +81,8 @@ export class Picker {
   private panel = {x: 0, y: 0, height: 0};
   private wrapped?: {width: number; layout: Layout};
   surface?: Surface;
-  private scroll?: number;
+  private anchor?: {source: number} | {image: number; row: number};
+  private delta = 0;
 
   constructor(
     private readonly tui: TUI,
@@ -111,37 +114,55 @@ export class Picker {
     this.status = "Searching…";
     this.prompts.clear();
     this.filter();
+    const pending: Prompt[] = [];
+    let refresh = 0;
     try {
       for await (const batch of this.history.list(
         all ? "all" : "project",
         signal,
       )) {
         if (signal.aborted) return;
-        const previous = this.hits[this.index];
-        const size = this.prompts.size;
-        const updates = newest(this.prompts, batch);
-        if (updates.length === 0) continue;
-        if (this.prompts.size < size + updates.length) {
-          this.hits = this.hits.filter(
-            ({prompt}) => this.prompts.get(prompt.key) === prompt,
-          );
-        }
-        this.add(updates);
-        const index =
-          this.pinned && previous
-            ? this.hits.findIndex(
-                ({prompt}) => prompt.key === previous.prompt.key,
-              )
-            : 0;
-        if (previous === this.hits[index]) this.index = index;
-        else this.select(index);
+        for (const item of batch) pending.push(item);
+        // Show the first batch immediately, then sort and render at most once per frame.
+        if (performance.now() < refresh) continue;
+        this.merge(pending);
+        pending.length = 0;
         this.tui.requestRender();
+        refresh = performance.now() + 16;
       }
       if (!signal.aborted) this.status = "";
     } catch {
       if (!signal.aborted) this.status = "History unavailable";
     }
-    if (!signal.aborted) this.tui.requestRender();
+    if (signal.aborted) return;
+    if (pending.length > 0) this.merge(pending);
+    this.tui.requestRender();
+  }
+
+  private merge(batch: Prompt[]) {
+    const previous = this.hits[this.index];
+    const size = this.prompts.size;
+    const updates = newest(this.prompts, batch);
+    if (updates.length === 0) return;
+    if (this.prompts.size < size + updates.length) {
+      this.hits = this.hits.filter(
+        ({prompt}) => this.prompts.get(prompt.key) === prompt,
+      );
+    }
+    this.add(updates);
+    const index =
+      this.pinned && previous
+        ? this.hits.findIndex(({prompt}) => prompt.key === previous.prompt.key)
+        : 0;
+    const current = this.hits[index];
+    if (!previous || !current || previous.prompt.key !== current.prompt.key) {
+      this.select(index);
+      return;
+    }
+    // An identical newer occurrence must not interrupt a load or reset the viewport.
+    previous.prompt = current.prompt;
+    this.hits[index] = previous;
+    this.index = index;
   }
 
   private add(batch: Iterable<Prompt>) {
@@ -156,9 +177,7 @@ export class Picker {
 
   private filter() {
     const query = this.input.getValue().trim();
-    this.pattern = query
-      ? new RegExp(query.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "iu")
-      : undefined;
+    this.pattern = query ? new RegExp(escapePattern(query), "iu") : undefined;
     this.hits = [];
     this.add(this.prompts.values());
     this.pinned = false;
@@ -167,7 +186,8 @@ export class Picker {
 
   private select(index: number) {
     this.index = index;
-    this.scroll = undefined;
+    this.anchor = undefined;
+    this.delta = 0;
     this.wrapped = undefined;
     clearTimeout(this.timer);
     this.notice = "";
@@ -206,8 +226,9 @@ export class Picker {
     const hit = this.hits[this.index];
     if (!hit) return;
     this.pinned = true;
-    if (action === "copy") void this.copy(hit);
-    else void this.load(hit, action);
+    if (action === "copy") {
+      if (!this.selection.copy()) void this.copy(hit);
+    } else void this.load(hit, action);
   }
 
   private async copy(hit: Hit) {
@@ -235,20 +256,28 @@ export class Picker {
 
   private pan(delta: number) {
     this.pinned = true;
-    this.scroll = Math.max(0, (this.scroll ?? 0) + delta);
+    this.delta += delta;
   }
 
   handleInput(data: string) {
     const step = Math.max(1, Math.ceil(this.panel.height / 2));
-    if (matchesKey(data, Key.escape) || matchesKey(data, "alt+h")) this.done();
-    else if (matchesKey(data, Key.tab)) void this.search(!this.all);
-    else if (matchesKey(data, Key.up)) this.move(this.index - 1);
-    else if (matchesKey(data, Key.down)) this.move(this.index + 1);
-    else if (matchesKey(data, Key.pageUp)) this.pan(-step);
-    else if (matchesKey(data, Key.pageDown)) this.pan(step);
-    else if (matchesKey(data, Key.enter)) this.apply("append");
-    else if (this.keys.matches(data, "app.message.copy")) this.apply("copy");
-    else if (this.hasDraft && matchesKey(data, Key.ctrl("r"))) {
+    if (this.keys.matches(data, "app.message.copy")) this.apply("copy");
+    else if (
+      this.keys.matches(data, "tui.select.cancel") ||
+      matchesKey(data, "alt+h")
+    ) {
+      this.done();
+    } else if (this.keys.matches(data, "tui.input.tab")) {
+      void this.search(!this.all);
+    } else if (this.keys.matches(data, "tui.select.up")) {
+      this.move(this.index - 1);
+    } else if (this.keys.matches(data, "tui.select.down")) {
+      this.move(this.index + 1);
+    } else if (this.keys.matches(data, "tui.select.pageUp")) this.pan(-step);
+    else if (this.keys.matches(data, "tui.select.pageDown")) this.pan(step);
+    else if (this.keys.matches(data, "tui.select.confirm")) {
+      this.apply("append");
+    } else if (this.hasDraft && matchesKey(data, Key.ctrl("r"))) {
       this.apply("replace");
     } else {
       const before = this.input.getValue();
@@ -293,22 +322,36 @@ export class Picker {
     const accent = (text: string) =>
       this.theme.fg("accent", this.theme.bold(text));
     const muted = (text: string) => this.theme.fg("muted", text);
-    const title = this.theme.fg("border", "── ") + accent("History") + " ";
-    const left = width - 16;
-    const project = this.button(0, left, "Project", () => {
-      if (this.all) void this.search(false);
-    });
-    const all = this.button(0, left + 10, "All", () => {
-      if (!this.all) void this.search(true);
-    });
+    const title =
+      width >= 28
+        ? this.theme.fg("border", "── ") + accent("History") + " "
+        : "";
+    const left = Math.max(0, width - 16);
+    const divider = width >= 13 ? " │ " : "│";
+    const project = this.button(
+      0,
+      left,
+      width >= 11 ? "Project" : "Proj",
+      () => {
+        if (this.all) void this.search(false);
+      },
+    );
+    const all = this.button(
+      0,
+      left + project.length + divider.length,
+      "All",
+      () => {
+        if (!this.all) void this.search(true);
+      },
+    );
     const space = Math.max(0, left - visibleWidth(title) - 1);
     return (
       title +
-      this.theme.fg("border", "─".repeat(space) + " ") +
+      this.theme.fg("border", "─".repeat(space) + (left ? " " : "")) +
       (this.all ? muted(project) : accent(project)) +
-      this.theme.fg("borderMuted", " │ ") +
+      this.theme.fg("borderMuted", divider) +
       (this.all ? accent(all) : muted(all)) +
-      this.theme.fg("border", " ──")
+      (width >= 16 ? this.theme.fg("border", " ──") : "")
     );
   }
 
@@ -323,10 +366,17 @@ export class Picker {
     );
   }
 
+  private shortcut(action: Parameters<KeybindingsManager["getKeys"]>[0]) {
+    const key = this.keys.getKeys(action)[0];
+    return key === "escape"
+      ? "Esc"
+      : (key?.replaceAll(/(^|\+)\w/gu, (s) => s.toUpperCase()) ?? "");
+  }
+
   private footer(row: number, width: number) {
     const actions = [
       {
-        key: "Enter",
+        key: this.shortcut("tui.select.confirm"),
         label: this.hasDraft ? "Append" : "Load",
         run: () => this.apply("append"),
       },
@@ -340,15 +390,20 @@ export class Picker {
     }
     actions.push(
       {
-        key:
-          this.keys
-            .getKeys("app.message.copy")[0]
-            ?.replaceAll(/(^|\+)\w/gu, (s) => s.toUpperCase()) ?? "",
+        key: this.shortcut("app.message.copy"),
         label: "Copy",
         run: () => this.apply("copy"),
       },
-      {key: "Tab", label: "Scope", run: () => void this.search(!this.all)},
-      {key: "Esc", label: "Close", run: () => this.done()},
+      {
+        key: this.shortcut("tui.input.tab"),
+        label: "Scope",
+        run: () => void this.search(!this.all),
+      },
+      {
+        key: this.shortcut("tui.select.cancel"),
+        label: "Close",
+        run: () => this.done(),
+      },
     );
     const fits = (gap: string) =>
       visibleWidth(
@@ -367,6 +422,9 @@ export class Picker {
         line = fit(line, Math.max(0, width - visibleWidth(label) + 2));
       }
       line += this.button(row, visibleWidth(line), label, action.run) + gap;
+      if (action.label === "Copy" && this.surface) {
+        this.surface.copyTarget = this.targets.at(-1);
+      }
     }
     return line.trimEnd();
   }
@@ -393,6 +451,43 @@ export class Picker {
     return selected ? this.theme.bg("selectedBg", line) : line;
   }
 
+  // Anchor manual scrolling in the labelled prompt, not in wrapped rows or
+  // draft offsets (a label becomes one chip when its pixels arrive).
+  private viewport(layout: Layout, images: string[][], height: number) {
+    let total = layout.height;
+    const starts = images.map((block) => {
+      const start = total;
+      total += block.length;
+      return start;
+    });
+    const anchor = this.anchor;
+    let row = 0;
+    if (!anchor) {
+      if (this.pattern) {
+        row = Math.max(0, layout.matchRow - Math.floor(height / 3));
+      }
+    } else if ("source" in anchor) {
+      row = layout.labelRow(anchor.source);
+    } else {
+      const start = starts[anchor.image] ?? total;
+      const end = starts[anchor.image + 1] ?? total;
+      row = Math.min(start + anchor.row, end - 1);
+    }
+    const last = Math.max(0, total - height);
+    const top = Math.max(0, Math.min(last, Math.min(last, row) + this.delta));
+    if (this.delta) {
+      this.delta = 0;
+      const source = layout.labelOffset(top);
+      if (source === undefined) {
+        const image = starts.findLastIndex((start) => start <= top);
+        this.anchor = {image, row: top - starts[image]!};
+      } else if (images.length > 0 && top === last && top > 0) {
+        this.anchor = {image: 0, row: 0};
+      } else this.anchor = {source};
+    }
+    return top;
+  }
+
   private detail(hit: Hit, width: number, height: number) {
     if (
       !this.wrapped ||
@@ -401,28 +496,46 @@ export class Picker {
     ) {
       const layout = new Layout(this.draft ?? [hit.prompt.text], width, hit);
       this.wrapped = {width, layout};
-      this.scroll = Math.max(0, layout.matchRow - Math.floor(height / 3));
     }
     const {layout} = this.wrapped;
+    const images = this.images(width, height);
+    const top = this.viewport(layout, images, height);
+    return this.detailRows(hit, layout, top, height, images);
+  }
+
+  private images(width: number, height: number) {
     const images: string[][] = [];
+    const shown = new Set<number>();
     for (const {part, number} of numbered(this.draft ?? [])) {
-      if (typeof part !== "string" && part.type === "image") {
+      if (
+        typeof part !== "string" &&
+        part.type === "image" &&
+        !shown.has(number)
+      ) {
+        shown.add(number);
         images.push(
           preview(part, number, width, Math.ceil(height / 2), this.theme),
         );
       }
     }
-    const total = images.reduce(
-      (sum, block) => sum + block.length,
-      layout.height,
-    );
-    const top = Math.min(this.scroll ?? 0, Math.max(0, total - height));
-    this.scroll = top;
+    return images;
+  }
+
+  private detailRows(
+    hit: Hit,
+    layout: Layout,
+    top: number,
+    height: number,
+    images: string[][],
+  ) {
     if (top < layout.height && (!hit.prompt.images || this.draft)) {
       this.surface = {
         ...this.panel,
         layout,
         first: top,
+        onSelect: () => {
+          this.pinned = true;
+        },
         height: Math.min(height, layout.height - top),
       };
     }
@@ -442,7 +555,8 @@ export class Picker {
       else if (at < top + height && at + block.length > top) {
         const visible =
           Math.min(at + block.length, top + height) - Math.max(at, top);
-        for (let i = 0; i < visible; i++) rows.push("");
+        for (let i = 1; i < visible; i++) rows.push("");
+        rows.push(at + block.length <= top + height ? block.at(-1)! : "");
       }
       at += block.length;
     }
@@ -471,7 +585,10 @@ export class Picker {
     this.panel.height = 0;
     if (hit) lines.push(...this.body(hit, width, body, lines.length));
     else {
-      const empty = this.all ? "No matches" : "No matches · Tab to search All";
+      const scope = this.shortcut("tui.input.tab");
+      const empty = this.all
+        ? "No matches"
+        : `No matches · ${scope || "Click All"} to search All`;
       lines.push(
         this.theme.fg(
           "muted",

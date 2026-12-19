@@ -8,6 +8,7 @@ import {
   type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
 import {plain, replace, slice, type Snapshot} from "./draft.js";
+import {graphemes} from "./text.js";
 
 type Options = {
   get: () => Snapshot;
@@ -66,8 +67,6 @@ function query(
   }
   return {lines, line, col, name, files};
 }
-
-const graphemes = new Intl.Segmenter();
 
 function boundary(text: string, offset: number) {
   return (

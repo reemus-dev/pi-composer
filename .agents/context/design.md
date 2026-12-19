@@ -130,12 +130,25 @@ Accept batches and paths with spaces. After converting a batch of paths, **one
 Undo** restores the exact text of the entire paste, including paths that became
 images.
 
+### External editing
+
+Open Pi's configured editor with expanded pastes and Markdown links to attached
+images. Keep literal paths distinct from those links. Moving or duplicating a
+link moves or repeats the captured image. Removing the link removes that
+reference. Review a replacement path instead of silently reading new pixels.
+
+On return, keep uniquely identifiable unchanged pastes collapsed. Leave edited
+or ambiguous blocks expanded. Preserve the exact draft and cursor on a no-op.
+One Undo reverses the entire edit. Never submit on return.
+
 ### Review image paths
 
 When returning from an external editor, review newly added local image paths.
 Restore known attachments automatically and leave unchanged literal paths alone.
 For paths inside pasted prose, offer `Review attachments` without taking focus.
-Keep the paste literal unless the user accepts the offer and confirms a choice.
+Click the offer or press `Alt+A` when available. Keep the paste literal unless
+the user accepts the offer and confirms a choice. One checklist row controls all
+mentions of the same path.
 
 - **Layout:** Show a scrollable checklist beside one large preview. Stack them
   in narrow terminals. Keep `Select all` above `Deselect all`, both fixed above
@@ -279,14 +292,15 @@ Never send a second message to the model just to show a preview.
 
 ## Return to a message · Queue, history and branches
 
-| Action                  | Result                                               |
-| ----------------------- | ---------------------------------------------------- |
-| `Alt+↑`                 | Retrieve queued input while work continues.          |
-| `Esc` during generation | Stop work and retrieve queued input.                 |
-| `↑` / `↓`               | Keep Pi's cursor movement and session history.       |
-| `Ctrl+↑` / `Ctrl+↓`     | Cycle messages from the same working directory.      |
-| `Alt+H`                 | Search Project or All without changing the draft.    |
-| `/tree`                 | Navigate with Pi and edit the selected user message. |
+| Action                  | Result                                                  |
+| ----------------------- | ------------------------------------------------------- |
+| `Alt+↑`                 | Retrieve queued input while work continues.             |
+| `Esc` during generation | Stop work and retrieve queued input.                    |
+| `↑` / `↓`               | Keep Pi's cursor movement and session history.          |
+| `Ctrl+↑` / `Ctrl+↓`     | Cycle messages from the same working directory.         |
+| `Alt+H`                 | Search Project or All without changing the draft.       |
+| `/tree`                 | Navigate with Pi and edit the selected user message.    |
+| `/fork`                 | Start a branch with the selected message ready to edit. |
 
 The demo and reference setup use `Ctrl+Shift+↑/↓` for Pi's prompt jumps. Stock
 fullscreen Pi 1.10 also binds `Ctrl+↑/↓` to those jumps. Respect the configured
@@ -310,6 +324,8 @@ notes. Never use a preview or a matching caption as proof of image identity.
 - **Both kinds of cycling:** Editing a result ends cycling. Moving past the
   newest entry restores the original draft, including the cursor, collapsed
   pastes and images.
+- **`/fork`:** Restore the exact selected message with its recorded images in
+  the new session. A cancelled fork leaves the current session alone.
 - **`/tree`:** Pi returns the selected message to an empty editor. Leave an
   existing draft untouched. Let Pi handle navigation. Never rewind
   automatically.
