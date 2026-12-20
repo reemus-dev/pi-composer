@@ -19,11 +19,12 @@ import {
 import {ProcessTerminal, TuiAltScreen} from "@earendil-works/pi-tui";
 import {Composer} from "../src/editor.js";
 
-// Pi exports only the type. Exercise its real default bindings without starting a terminal.
-const bindings = pathToFileURL(
+// Pi exports only the type, so load the class to test its real default keys.
+const keybindingsUrl = pathToFileURL(
   join(getPackageDir(), "dist/core/keybindings.js"),
 );
-const module: unknown = await import(bindings.href);
+const module: unknown = await import(keybindingsUrl.href);
+
 function hasKeys(
   value: unknown,
 ): value is {KeybindingsManager: typeof KeybindingsManager} {
@@ -34,8 +35,16 @@ function hasKeys(
     typeof value.KeybindingsManager === "function"
   );
 }
+
 assert.ok(hasKeys(module));
 const Keys = module.KeybindingsManager;
+
+// What a terminal sends for each key.
+const ENTER = "\r";
+const UP = "\u001B[A";
+const ALT_S = "\u001Bs";
+/** Character 45 (-) with modifier 5 (Ctrl), in the Kitty keyboard protocol. */
+const CTRL_MINUS = "\u001B[45;5u";
 
 async function editorFactory(cwd: string) {
   const models = await ModelRuntime.create({
@@ -50,8 +59,10 @@ async function editorFactory(cwd: string) {
     SessionManager.inMemory(cwd),
     new ModelRegistry(models),
   ).createContext();
+
   initTheme("dark");
   const tui = new TuiAltScreen(new ProcessTerminal());
+
   return (keys = new Keys()) =>
     new Composer(
       tui,
@@ -62,58 +73,75 @@ async function editorFactory(cwd: string) {
     );
 }
 
-await test("session recall keeps failed prompts and commands but not the text Pi replays on startup", async () => {
+await test("recall includes failed prompts and commands, but not text Pi replays on startup", async () => {
   await using dir = await mkdtempDisposable(join(tmpdir(), "editor-"));
-  const create = await editorFactory(dir.path);
-  const editor = create();
+  const createEditor = await editorFactory(dir.path);
+  const editor = createEditor();
+
+  // Nothing is recorded as sent, as when a prompt fails.
   editor.onSubmit = (text) => {
     assert.equal(editor.getExpandedText(), "");
     editor.addToHistory(text);
   };
-  const attempts = ["first", "/skill:inspect second", "!echo third"];
-  for (const text of attempts) {
+
+  const submitted = ["first", "/skill:inspect second", "!echo third"];
+  for (const text of submitted) {
     editor.setText(text);
-    editor.handleInput("\r");
+    editor.handleInput(ENTER);
   }
+
+  // Pi replays saved messages through the same method.
   editor.addToHistory("!not a submitted command");
-  for (const text of attempts.toReversed()) {
-    editor.handleInput("\u001B[A");
+
+  for (const text of submitted.toReversed()) {
+    editor.handleInput(UP);
     await setImmediate();
     assert.equal(editor.getText(), text);
   }
+
   editor.close();
 });
 
-await test("reloading preserves a stash and Pi's pending receipt, then Undo cannot erase the withdrawn queue", async () => {
+await test("reloading keeps the stash and queued images, and Undo can't discard a retrieved message", async () => {
   await using dir = await mkdtempDisposable(join(tmpdir(), "editor-"));
-  const create = await editorFactory(dir.path);
+  const createEditor = await editorFactory(dir.path);
   const keys = new Keys({"composer.stash": "alt+s"});
-  const editor = create(keys);
+  const editor = createEditor(keys);
+
   const path = join(dir.path, "a.png");
   const data =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
   await writeFile(path, data, "base64");
   const image = {type: "image", data, mimeType: "image/png", path} as const;
+
   editor.setText("aside");
-  editor.handleInput("\u001Bs");
+  editor.handleInput(ALT_S);
+
   const queue = editor.submissions;
-  const raw = queue.submit(
+  const held = queue.submit(
     await queue.prepare(["check ", image]),
     true,
     (text) => text,
   );
   editor.setText("draft");
-  const next = create(keys);
-  next.setText(editor.getExpandedText());
-  next.inherit(editor.handoff(), true);
+
+  // Pi copies the visible text to the new editor. Composer passes on the rest.
+  const reloaded = createEditor(keys);
+  reloaded.setText(editor.getExpandedText());
+  reloaded.inherit(editor.handoff(), true);
   editor.close();
-  next.setText(`${raw}\n\n${next.getExpandedText()}`);
-  next.handleInput("\u001B[45;5u");
-  next.handleInput("\u001Bs");
-  assert.deepEqual(next.handoff().current.draft, [
+
+  // Pi retrieves its queue by putting the held text above the current draft.
+  reloaded.setText(`${held}\n\n${reloaded.getExpandedText()}`);
+
+  // Undo has nothing to do, because Pi no longer has the retrieved message.
+  reloaded.handleInput(CTRL_MINUS);
+  reloaded.handleInput(ALT_S);
+  assert.deepEqual(reloaded.handoff().current.draft, [
     "check ",
     image,
     "\n\ndraft\n\naside",
   ]);
-  next.close();
+
+  reloaded.close();
 });
