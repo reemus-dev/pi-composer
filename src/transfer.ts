@@ -110,7 +110,9 @@ export async function reviewDraft(draft: Draft, cwd: string) {
             longPaste(piece)
           ) {
             parts.push({type: "paste", text: piece});
-          } else parts.push(piece);
+          } else {
+            parts.push(piece);
+          }
         }
       }
       return join(parts);
@@ -204,9 +206,11 @@ export async function externalEdit(draft: Draft) {
   let text = "";
 
   for (const {part, number, text: label} of numbered(draft)) {
-    if (typeof part === "string") text += part;
-    else if (part.type === "paste") text += part.text;
-    else {
+    if (typeof part === "string") {
+      text += part;
+    } else if (part.type === "paste") {
+      text += part.text;
+    } else {
       const key = `${number}:${part.type === "image" ? (part.path ?? "") : ""}`;
       let ref = labels.get(key);
       if (!ref) {

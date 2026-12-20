@@ -71,7 +71,7 @@
     "typescript/no-require-imports": "error",
 
     // House rules from the style and restriction categories.
-    "curly": ["error", "multi-line"],
+    "curly": ["error", "multi-line", "consistent"],
     "import/no-default-export": "error",
     "no-multi-assign": "error",
     "no-nested-ternary": "error",

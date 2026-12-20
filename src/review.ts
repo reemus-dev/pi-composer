@@ -134,13 +134,17 @@ export class Review {
     }
 
     this.escaped = false;
-    if (this.keys.matches(data, "tui.select.up")) this.move(this.focus - 1);
-    else if (this.keys.matches(data, "tui.select.down")) {
+    if (this.keys.matches(data, "tui.select.up")) {
+      this.move(this.focus - 1);
+    } else if (this.keys.matches(data, "tui.select.down")) {
       this.move(this.focus + 1);
-    } else if (matchesKey(data, Key.home)) this.move(SELECT_ALL);
-    else if (matchesKey(data, Key.end)) this.move(this.items.length - 1);
-    else if (matchesKey(data, Key.space)) this.activate();
-    else if (
+    } else if (matchesKey(data, Key.home)) {
+      this.move(SELECT_ALL);
+    } else if (matchesKey(data, Key.end)) {
+      this.move(this.items.length - 1);
+    } else if (matchesKey(data, Key.space)) {
+      this.activate();
+    } else if (
       this.keys.matches(data, "tui.select.confirm") ||
       matchesKey(data, Key.enter)
     ) {
@@ -260,9 +264,11 @@ export class Review {
 
     const footer: string[] = [];
     let prefix = "";
-    if (visibleWidth(jumps + full) <= width) prefix = jumps + controls + "  ";
-    else if (visibleWidth(full) <= width) prefix = controls + "  ";
-    else if (height >= 9 && visibleWidth(controls) <= width) {
+    if (visibleWidth(jumps + full) <= width) {
+      prefix = jumps + controls + "  ";
+    } else if (visibleWidth(full) <= width) {
+      prefix = controls + "  ";
+    } else if (height >= 9 && visibleWidth(controls) <= width) {
       footer.push(
         visibleWidth(jumps + controls) <= width ? jumps + controls : controls,
       );
@@ -274,9 +280,11 @@ export class Review {
       width: Math.min(width, visibleWidth(enter)),
     };
 
-    if (visibleWidth(apply) <= width) footer.push(prefix + apply);
-    else if (height > 5) footer.push(enter, escape);
-    else if (this.escaped) {
+    if (visibleWidth(apply) <= width) {
+      footer.push(prefix + apply);
+    } else if (height > 5) {
+      footer.push(enter, escape);
+    } else if (this.escaped) {
       return {footer: [escape], confirm: undefined};
     } else {
       const hint =

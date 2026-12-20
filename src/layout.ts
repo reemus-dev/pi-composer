@@ -151,7 +151,9 @@ export class Layout {
         const cells = visibleWidth(glyph);
         if (cells === 0 || cells > limit) {
           append(offset, "�", 1, segment.length);
-        } else append(offset, glyph, cells, segment.length);
+        } else {
+          append(offset, glyph, cells, segment.length);
+        }
       }
     }
 

@@ -384,8 +384,9 @@ async function capture(
 
       if (!info?.isFile()) continue;
       const image = await detect({path, info});
-      if (image) images.push({path, start, end, ...image});
-      else if (IMAGE_NAME.test(path)) {
+      if (image) {
+        images.push({path, start, end, ...image});
+      } else if (IMAGE_NAME.test(path)) {
         throw new PasteError(
           text,
           `Unsupported image. Try a PNG or JPEG: ${path}`,

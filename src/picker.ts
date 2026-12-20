@@ -255,7 +255,9 @@ export class Picker {
     this.pinned = true;
     if (action === "copy") {
       if (!this.selection.copy()) void this.copy(hit);
-    } else void this.load(hit, action);
+    } else {
+      void this.load(hit, action);
+    }
   }
 
   private async copy(hit: Hit) {
@@ -294,8 +296,9 @@ export class Picker {
   handleInput(data: string) {
     const step = Math.max(1, Math.ceil(this.panel.height / 2));
 
-    if (this.keys.matches(data, "app.message.copy")) this.apply("copy");
-    else if (this.keys.matches(data, "tui.select.cancel")) {
+    if (this.keys.matches(data, "app.message.copy")) {
+      this.apply("copy");
+    } else if (this.keys.matches(data, "tui.select.cancel")) {
       this.done();
     } else if (this.keys.matches(data, "tui.input.tab")) {
       void this.search(!this.all);
@@ -303,9 +306,11 @@ export class Picker {
       this.move(this.index - 1);
     } else if (this.keys.matches(data, "tui.select.down")) {
       this.move(this.index + 1);
-    } else if (this.keys.matches(data, "tui.select.pageUp")) this.pan(-step);
-    else if (this.keys.matches(data, "tui.select.pageDown")) this.pan(step);
-    else if (this.keys.matches(data, "tui.select.confirm")) {
+    } else if (this.keys.matches(data, "tui.select.pageUp")) {
+      this.pan(-step);
+    } else if (this.keys.matches(data, "tui.select.pageDown")) {
+      this.pan(step);
+    } else if (this.keys.matches(data, "tui.select.confirm")) {
       this.apply("append");
     } else if (this.hasDraft && matchesKey(data, Key.ctrl("r"))) {
       this.apply("replace");
@@ -544,7 +549,9 @@ export class Picker {
         this.anchor = {image, row: top - starts[image]!};
       } else if (images.length > 0 && top === last && top > 0) {
         this.anchor = {image: 0, row: 0};
-      } else this.anchor = {source};
+      } else {
+        this.anchor = {source};
+      }
     }
 
     return top;
@@ -619,8 +626,9 @@ export class Picker {
     let at = layout.height;
     for (const block of images) {
       // Never emit a graphics placement whose upper rows are outside the panel.
-      if (at >= top && at + block.length <= top + height) rows.push(...block);
-      else if (at < top + height && at + block.length > top) {
+      if (at >= top && at + block.length <= top + height) {
+        rows.push(...block);
+      } else if (at < top + height && at + block.length > top) {
         const visible =
           Math.min(at + block.length, top + height) - Math.max(at, top);
         for (let i = 1; i < visible; i++) rows.push("");
@@ -657,8 +665,9 @@ export class Picker {
     this.results = undefined;
     this.panel.height = 0;
 
-    if (hit) lines.push(...this.body(hit, width, body, lines.length));
-    else {
+    if (hit) {
+      lines.push(...this.body(hit, width, body, lines.length));
+    } else {
       const scope = this.shortcut("tui.input.tab");
       const empty = this.all
         ? "No matches"

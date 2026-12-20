@@ -41,7 +41,9 @@ export function slice(draft: Draft, start: number, end = Infinity): Draft {
       if (typeof part === "string") {
         const text = part.slice(Math.max(0, start - at), end - at);
         if (text) result.push(text);
-      } else result.push(part);
+      } else {
+        result.push(part);
+      }
     }
     at = next;
   }
@@ -56,7 +58,9 @@ export function join(...drafts: Draft[]): Draft {
       const previous = result.at(-1);
       if (typeof part === "string" && typeof previous === "string") {
         result[result.length - 1] = previous + part;
-      } else result.push(part);
+      } else {
+        result.push(part);
+      }
     }
   }
   return result;

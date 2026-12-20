@@ -75,9 +75,11 @@ export function saveInvocation(
   const parts: string[] = [];
   let run = "";
   for (const part of draft) {
-    if (typeof part === "string") run += part;
-    else if (part.type === "paste") run += part.text;
-    else {
+    if (typeof part === "string") {
+      run += part;
+    } else if (part.type === "paste") {
+      run += part.text;
+    } else {
       parts.push(run);
       run = "";
     }
@@ -135,8 +137,9 @@ function userContent(content: unknown) {
   const images: Picture[] = [];
   let text = "";
 
-  if (typeof content === "string") text = content;
-  else if (Array.isArray(content)) {
+  if (typeof content === "string") {
+    text = content;
+  } else if (Array.isArray(content)) {
     for (const part of content) {
       if (!object(part)) return;
       if (part.type === "text" && typeof part.text === "string") {
@@ -149,9 +152,13 @@ function userContent(content: unknown) {
           data: valid ? data : "",
           mimeType: valid ? mimeType : "",
         });
-      } else return;
+      } else {
+        return;
+      }
     }
-  } else return;
+  } else {
+    return;
+  }
 
   return {text, images};
 }

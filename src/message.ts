@@ -223,9 +223,11 @@ function withPaths(draft: Draft, paths: string[]) {
   const positions: {count: number; paths: Map<string, number[]>}[] = [];
 
   for (const {part, text, number} of numbered(draft)) {
-    if (typeof part === "string") body += part;
-    else if (part.type === "paste") body += part.text;
-    else {
+    if (typeof part === "string") {
+      body += part;
+    } else if (part.type === "paste") {
+      body += part.text;
+    } else {
       const path = paths[references.size];
       if (!path) throw new Error("Missing image path.");
       references.set(body.length, path);
@@ -252,8 +254,9 @@ function withPaths(draft: Draft, paths: string[]) {
   for (const [i, position] of positions.entries()) {
     for (const [path, real] of position.paths) {
       let which = "";
-      if (real.length > 1) which = ` (occurrences ${real.join(",")})`;
-      else if (real[0] !== 1 || position.paths.size > 1) {
+      if (real.length > 1) {
+        which = ` (occurrences ${real.join(",")})`;
+      } else if (real[0] !== 1 || position.paths.size > 1) {
         which = ` (occurrence ${real[0]})`;
       }
       lines.push(`Image ${i + 1}${which}: ${path}`);

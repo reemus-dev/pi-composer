@@ -355,8 +355,9 @@ export class Composer extends CustomEditor {
       this.onChange?.(this.getText());
     }
 
-    if (!update) this.menu.cancel();
-    else if (changed) {
+    if (!update) {
+      this.menu.cancel();
+    } else if (changed) {
       void this.menu.update().catch((error: unknown) => this.report(error));
     }
 
@@ -1037,8 +1038,11 @@ export class Composer extends CustomEditor {
     if (action === "previousPrompt" || action === "nextPrompt") {
       // Apply typing and Enter to the recalled draft, even on a cold scan.
       this.serialize(() => this.browse(action === "previousPrompt", true));
-    } else if (action) this.button(action);
-    else this.editKey(data);
+    } else if (action) {
+      this.button(action);
+    } else {
+      this.editKey(data);
+    }
   }
 
   private appKey(data: string) {
@@ -1075,17 +1079,21 @@ export class Composer extends CustomEditor {
     }
 
     const action = enter(data, keys, this.editing);
-    if (action === "submit") this.submit(false);
-    else if (action === "newline") {
+    if (action === "submit") {
+      this.submit(false);
+    } else if (action === "newline") {
       this.change(() => this.editing.insert(["\n"]));
-    } else if (action) this.change(() => this.editing.apply(action));
-    else if (keys.matches(data, "tui.editor.cursorUp")) {
+    } else if (action) {
+      this.change(() => this.editing.apply(action));
+    } else if (keys.matches(data, "tui.editor.cursorUp")) {
       this.vertical(-1, false);
     } else if (keys.matches(data, "tui.editor.cursorDown")) {
       this.vertical(1, false);
-    } else if (keys.matches(data, "tui.editor.pageUp")) this.vertical(-1, true);
-    else if (keys.matches(data, "tui.editor.pageDown")) this.vertical(1, true);
-    else {
+    } else if (keys.matches(data, "tui.editor.pageUp")) {
+      this.vertical(-1, true);
+    } else if (keys.matches(data, "tui.editor.pageDown")) {
+      this.vertical(1, true);
+    } else {
       this.change(() => this.editingKeys.handle(data, keys, this.editing));
     }
   }
