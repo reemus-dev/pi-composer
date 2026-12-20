@@ -13,7 +13,7 @@ const icons =
         undo: "\u{F054C}",
         review: "\uF0C6",
       }
-    : {history: "◴", stash: "↧", restore: "↥", undo: "↶", review: "▧"};
+    : {history: "◔", stash: "▽", restore: "△", undo: "↩", review: "◫"};
 
 function hint(editing: Editing, hover?: Action) {
   switch (hover) {
@@ -26,7 +26,7 @@ function hint(editing: Editing, hover?: Action) {
     case "undo":
       return editing.cleared ? "Undo clear" : "Undo";
     case "history":
-      return "Search History";
+      return "Prompt history";
     case "review":
       return "Review attachments";
     case undefined:
@@ -46,7 +46,7 @@ export class Border {
   render(
     width: number,
     hidden: number,
-    editing: Editing,
+    editing: Editing | undefined,
     theme: Theme,
     rule: (s: string) => string,
     review: boolean,
@@ -58,22 +58,22 @@ export class Border {
     let right = "";
     const button = (action: Action, icon: string) => {
       const cells = visibleWidth(icon) + 2;
-      const gap = right ? 1 : 2;
-      const start = width - visibleWidth(right) - gap - cells;
+      const start = width - (right ? visibleWidth(right) : 2) - cells;
       if (start < 1) return;
       for (let i = 0; i < cells; i++) this.buttons.set(start + i, action);
-      const quiet = action === "stash" || action === "history";
-      const fg = theme.fg(quiet ? "muted" : "accent", ` ${icon} `);
-      right =
-        (this.hover === action ? theme.bg("selectedBg", fg) : fg) +
-        line(gap) +
-        right;
+      const hovered = this.hover === action;
+      const color =
+        action === "restore" || action === "review" ? "accent" : "muted";
+      const fg = theme.fg(hovered ? "text" : color, ` ${icon} `);
+      right = (hovered ? theme.bg("selectedBg", fg) : fg) + (right || line(2));
     };
-    button("history", icons.history);
-    if (editing.current.stash) button("restore", icons.restore);
-    else if (editing.current.draft.length > 0) button("stash", icons.stash);
-    if (editing.canUndo) button("undo", icons.undo);
-    if (review) button("review", icons.review);
+    if (editing) {
+      button("history", icons.history);
+      if (editing.current.stash) button("restore", icons.restore);
+      else if (editing.current.draft.length > 0) button("stash", icons.stash);
+      if (editing.canUndo) button("undo", icons.undo);
+      if (review) button("review", icons.review);
+    }
 
     const available = width - visibleWidth(right);
     const center = hidden > 0 && middle + visibleWidth(overflow) < available;
@@ -91,7 +91,7 @@ export class Border {
       left += line(middle - visibleWidth(left)) + rule(overflow);
     }
     const minimum = visibleWidth(left) + 1;
-    const label = hint(editing, this.hover);
+    const label = editing ? hint(editing, this.hover) : "";
     if (
       label &&
       minimum + visibleWidth(label) + 3 <= width - visibleWidth(right)

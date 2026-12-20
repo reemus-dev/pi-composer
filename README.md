@@ -70,13 +70,13 @@ In fullscreen Pi:
 
 | Action                            | Top-right button | Default shortcut | Slash command       |
 | --------------------------------- | ---------------- | ---------------- | ------------------- |
-| Stash or restore a draft          | `↧` / `↥`        | —                | —                   |
-| Review attachments                | `▧`              | —                | —                   |
-| Search History                    | `◴`              | —                | `/composer-history` |
+| Stash or restore a draft          | `▽` / `△`        | —                | —                   |
+| Review attachments                | `◫`              | —                | —                   |
+| Prompt history                    | `◔`              | —                | `/composer-history` |
 | Cycle prompts from this directory | —                | `Alt+Shift+↑/↓`  | —                   |
 
-History is always available. The review button appears when the draft contains
-what looks like an image path.
+History is available even in an empty draft. The review button appears when the
+draft contains what looks like an image path.
 
 ### Customize shortcuts
 

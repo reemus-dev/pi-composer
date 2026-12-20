@@ -17,7 +17,7 @@ current line.
 **Layout example** (standard symbols):
 
 ```text
-── Working… ─────────── paste again to expand ─ ↶ ─ ↧ ─ ◴ ──
+── Working… ─────────── paste again to expand ─── ↩  ▽  ◔ ──
 Compare [Image 1] with [Image 2].
 Here is the failing run: [paste #1 +42 lines]
 ──────────────────────────────────────────────── ↓ Latest ──
@@ -58,22 +58,25 @@ or Restore, Undo and Review attachments to its left as they become available.
 Each target includes the blank cell on either side of its icon.
 
 ```text
-Empty                   ───────────────── ◴ ──
-Writing with edits      ───────── ↶ ─ ↧ ─ ◴ ──
-Possible image paths    ───── ▧ ─ ↶ ─ ↧ ─ ◴ ──
-Draft just stashed      ───────── ↶ ─ ↥ ─ ◴ ──
-Cleared                 ───────────── ↶ ─ ◴ ──
+Empty                   ───────────────── ◔ ──
+Writing with edits      ─────────── ↩  ▽  ◔ ──
+Possible image paths    ──────── ◫  ↩  ▽  ◔ ──
+Draft just stashed      ─────────── ↩  △  ◔ ──
+Cleared                 ────────────── ↩  ◔ ──
 ```
 
-- **Glyphs:** Use Nerd Font icons only with `PI_NERD_FONTS=1`. Pi 1.10 can't
-  report the active font. Don't guess from the terminal name.
-- **Color:** Mute History and Stash. Accent Restore, Undo and Review
-  attachments. The icon shape must distinguish actions without color.
-- **Hover, when supported:** Highlight just the three target cells. Show the
-  action's name to the left of the controls. Use `Append stashed draft` for
-  Restore in a nonempty draft and `Undo clear` after clearing a draft. The label
-  temporarily replaces any paste hint. Omit it if it won't fit. Moving the
-  pointer shouldn't end the repeat-paste offer.
+- **Glyphs:** Prefer Unicode symbols that look centered and similarly sized in
+  common monospace fonts. A one-cell width alone doesn't guarantee alignment.
+  Use Nerd Font icons only with `PI_NERD_FONTS=1`. Pi 1.10 can't report the
+  active font. Don't guess from the terminal name.
+- **Color:** Leave the toolbar background plain. Mute Undo, Stash and History.
+  Accent Restore and Review attachments. The icon shape must distinguish actions
+  without color.
+- **Hover, when supported:** Change the fill and brighten the icon only in the
+  three target cells. Show the action's name to the left of the controls. Use
+  `Append stashed draft` for Restore in a nonempty draft and `Undo clear` after
+  clearing a draft. The label temporarily replaces any paste hint. Omit it if it
+  won't fit. Moving the pointer shouldn't end the repeat-paste offer.
 
 - **Stash:** With a nonempty draft and no stash, set the whole draft aside in
   memory for this session, including across `/reload`. Keep the cursor,
@@ -363,9 +366,10 @@ offer to search All. Never widen the search automatically.
 
 ### Browse and preview
 
-Dock History directly above the draft. Share the editor's rule, show only the
-search cursor and size the panel to its content. Keep the search field steady as
-results narrow. Omit the empty draft when there's nothing to show.
+Dock History directly above the draft. Hide the toolbar and its click targets on
+the shared rule. Show only the search cursor and size the panel to its content.
+Keep the search field steady as results narrow. Omit the empty draft when
+there's nothing to show.
 
 ```text
 ── History ──────────────────────────────────────────────── Project │ All ──

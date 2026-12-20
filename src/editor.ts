@@ -10,6 +10,7 @@ import {
   type EditorTheme,
   isKeyRelease,
   matchesKey,
+  ProcessTerminal,
   StdinBuffer,
   truncateToWidth,
   type TUI,
@@ -109,7 +110,7 @@ export class Composer extends CustomEditor {
     this.closed = true;
     this.selection.clear();
     this.input.destroy();
-    clearTimeout(this.hintTimer);
+    this.clearHover();
     this.cycle?.stop();
     this.panel?.dispose();
     this.menu.cancel();
@@ -290,7 +291,7 @@ export class Composer extends CustomEditor {
     this.selection.clear();
     this.alert = "";
     this.column = undefined;
-    this.border.hover = undefined;
+    this.clearHover();
     this.editingKeys.cancelJump();
   }
 
@@ -408,7 +409,7 @@ export class Composer extends CustomEditor {
       this.border.render(
         width,
         this.first,
-        this.editing,
+        this.panel ? undefined : this.editing,
         this.ctx.ui.theme,
         this.borderColor,
         this.frame?.hasPaths ?? false,
@@ -427,7 +428,22 @@ export class Composer extends CustomEditor {
     ];
   }
 
+  private clearHover() {
+    if (!this.border.hover) return;
+    this.border.hover = undefined;
+    clearTimeout(this.hintTimer);
+    process.stdin.off("data", this.dismissHover);
+  }
+
+  private readonly dismissHover = () => {
+    this.clearHover();
+    this.tui.requestRender();
+  };
+
   override handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.border.hover && (event.type !== "move" || event.y !== this.top)) {
+      this.dismissHover();
+    }
     if (this.loading === "external") return {handled: true};
     if (event.type === "press" || event.type === "click") {
       this.editingKeys.cancelJump();
@@ -441,11 +457,8 @@ export class Composer extends CustomEditor {
       if (y < 0 || this.editing.current.draft.length === 0) {
         return this.panel.handleMouse(event);
       }
-      if (event.type !== "click" || event.button !== "left") return;
+      if (y === 0 || event.type !== "click" || event.button !== "left") return;
       this.closePanel();
-      if (y === 0 && this.border.hit(event.x) === "history") {
-        return {handled: true, focus: true};
-      }
     }
     if (y >= this.visible + 2) {
       return this.menu.handleMouse({...event, y: y - this.visible - 2});
@@ -457,15 +470,15 @@ export class Composer extends CustomEditor {
     const action = y === 0 ? this.border.hit(event.x) : undefined;
     if (event.type === "move") {
       const changed = this.border.hover !== action;
-      this.border.hover = action;
-      // Pi doesn't send a leave event when the pointer exits into the transcript.
-      clearTimeout(this.hintTimer);
+      this.clearHover();
       if (action) {
-        this.hintTimer = setTimeout(() => {
-          if (!this.border.hover) return;
-          this.border.hover = undefined;
-          this.tui.requestRender();
-        }, 2000);
+        this.border.hover = action;
+        // Pi consumes mouse input before extension listeners and sends no leave.
+        // Clear before the next input. A move on the toolbar renews the hover.
+        if (this.tui.terminal instanceof ProcessTerminal) {
+          process.stdin.prependOnceListener("data", this.dismissHover);
+        }
+        this.hintTimer = setTimeout(this.dismissHover, 2000);
       }
       return {handled: true, render: changed};
     }
