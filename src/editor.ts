@@ -92,12 +92,17 @@ export class Composer extends CustomEditor {
   }>();
   /** Set only while Pi's submit or follow-up handler runs. */
   private outgoing?: {text: string; draft: Draft; follow: boolean};
-  private returning?: number;
+  /**
+   * Ignores submit and confirm keys after an external edit, until the returned
+   * draft first renders and then for a short time.
+   */
+  private suppressConfirmUntil?: "first-render" | number;
   private pairedRead?: Snapshot;
 
   private readonly input = new StdinBuffer();
   private collecting = false;
-  private loading?: "input" | "external";
+  /** Set while an asynchronous change runs, and says what happens to input. */
+  private busy?: "deferInput" | "ignoreInput";
   private readonly deferredKeys: string[] = [];
   private closed = false;
 
@@ -206,7 +211,7 @@ export class Composer extends CustomEditor {
         this.serialize(async () => {
           const result = await external.edit.read(text, this.ctx.cwd);
           if (this.closed) return;
-          this.returning = Infinity;
+          this.suppressConfirmUntil = "first-render";
           if (!result) return;
 
           if (this.editing.current !== external.original) {
@@ -214,7 +219,7 @@ export class Composer extends CustomEditor {
           }
           if (result.items.length > 0) this.attach(result, "externalEdit");
           else this.change(() => this.editing.apply(end(result.literal())));
-        }, "external"),
+        }, "ignoreInput"),
       );
       return;
     }
@@ -419,7 +424,9 @@ export class Composer extends CustomEditor {
 
   override render(width: number) {
     this.width = width;
-    if (this.returning === Infinity) this.returning = performance.now() + 150;
+    if (this.suppressConfirmUntil === "first-render") {
+      this.suppressConfirmUntil = performance.now() + 150;
+    }
 
     if (this.panel instanceof Review) {
       const rows = this.panel.render(width, 1);
@@ -521,10 +528,10 @@ export class Composer extends CustomEditor {
       this.dismissHover();
     }
 
-    if (this.loading === "external") return {handled: true};
+    if (this.busy === "ignoreInput") return {handled: true};
     if (event.type === "press" || event.type === "click") {
       this.editingKeys.cancelJump();
-      this.returning = undefined;
+      this.suppressConfirmUntil = undefined;
     }
 
     if (this.panel instanceof Review) return this.panel.handleMouse(event);
@@ -565,7 +572,7 @@ export class Composer extends CustomEditor {
       return {handled: true, render: changed};
     }
 
-    if (event.type !== "click" || event.button !== "left" || this.loading) {
+    if (event.type !== "click" || event.button !== "left" || this.busy) {
       return;
     }
 
@@ -648,7 +655,7 @@ export class Composer extends CustomEditor {
   }
 
   search() {
-    if (this.closed || this.panel || this.loading) return;
+    if (this.closed || this.panel || this.busy) return;
     const {draft} = this.editing.current;
 
     this.openPanel(
@@ -764,9 +771,9 @@ export class Composer extends CustomEditor {
 
   private serialize(
     run: () => Promise<void>,
-    mode: "input" | "external" = "input",
+    mode: "deferInput" | "ignoreInput" = "deferInput",
   ) {
-    this.loading = mode;
+    this.busy = mode;
     this.menu.cancel();
 
     void run().then(
@@ -779,7 +786,7 @@ export class Composer extends CustomEditor {
   }
 
   private resume(outcome: "succeeded" | "failed") {
-    this.loading = undefined;
+    this.busy = undefined;
     if (this.closed) return;
 
     const pending = this.deferredKeys.splice(0);
@@ -806,7 +813,7 @@ export class Composer extends CustomEditor {
       // Pi's action returns void and calls setText asynchronously only on
       // success. Scope the import to that call, not the next arbitrary write.
       this.external.run({original, edit}, handler);
-    }, "external");
+    }, "ignoreInput");
   }
 
   private attach(result: Choices, source: "externalEdit" | "draftReview") {
@@ -823,7 +830,7 @@ export class Composer extends CustomEditor {
         if (source === "externalEdit" || selected.size > 0) {
           this.change(() => this.editing.apply(end(draft)));
         }
-      }, "external");
+      }, "ignoreInput");
     };
 
     this.openPanel(
@@ -841,7 +848,7 @@ export class Composer extends CustomEditor {
         throw new Error("No local image paths found.");
       }
       this.attach(result, "draftReview");
-    }, "external");
+    }, "ignoreInput");
   }
 
   private paste(text?: string) {
@@ -942,17 +949,29 @@ export class Composer extends CustomEditor {
     );
   }
 
+  /**
+   * Whether to ignore an extra Return from quitting the external editor. Any
+   * other key ends the suppression.
+   *
+   * Pi restarts terminal input before drawing the returned draft.
+   */
+  private suppressesConfirm(data: string) {
+    const until = this.suppressConfirmUntil;
+    if (until === undefined) return false;
+
+    const waiting = until === "first-render" || performance.now() < until;
+    if (waiting && this.confirms(data)) return true;
+
+    this.suppressConfirmUntil = undefined;
+    return false;
+  }
+
   private key(data: string) {
-    if (this.closed || this.loading === "external") return;
+    if (this.closed || this.busy === "ignoreInput") return;
 
-    // Pi restarts terminal input before drawing the returned draft. Suppress
-    // an extra Return from quitting the editor, never ordinary typing.
-    if (this.returning !== undefined) {
-      if (performance.now() < this.returning && this.confirms(data)) return;
-      this.returning = undefined;
-    }
+    if (this.suppressesConfirm(data)) return;
 
-    if (this.loading) {
+    if (this.busy) {
       this.deferredKeys.push(data);
       return;
     }
