@@ -31,15 +31,6 @@ writeFileSync(
   }),
 );
 
-// Leave Ctrl+Up/Down free for Composer's directory history.
-writeFileSync(
-  join(agent, "keybindings.json"),
-  JSON.stringify({
-    "tui.altScreen.previousPrompt": "ctrl+shift+up",
-    "tui.altScreen.nextPrompt": "ctrl+shift+down",
-  }),
-);
-
 const result = spawnSync(
   process.execPath,
   [

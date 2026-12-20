@@ -1,5 +1,5 @@
 import {execFile} from "node:child_process";
-import {readFile, stat} from "node:fs/promises";
+import type {Stats} from "node:fs";
 import {homedir} from "node:os";
 import {isAbsolute, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -15,7 +15,16 @@ import {
   type Part,
   type Picture,
 } from "./draft.js";
-import {readSnapshot, SNAPSHOT, snapshotPath} from "./paths.js";
+import {
+  imageStat,
+  MAX_IMAGE_BYTES,
+  readImageBytes,
+  readSnapshot,
+  SNAPSHOT,
+  snapshotPath,
+} from "./paths.js";
+
+export {MAX_IMAGE_BYTES};
 
 export class PasteError extends Error {
   readonly text: string;
@@ -26,9 +35,15 @@ export class PasteError extends Error {
   }
 }
 
+const MAX_PROBES = 512;
+const REVIEW_BATCH =
+  "Large paste. Review attachments to choose images (50 MiB total).";
 const IMAGE_NAME = /\.(?:png|jpe?g|webp|gif|bmp)$/iu;
 type FileToken = {path: string; start: number; end: number};
-export type Candidate = FileToken & {picture: Picture};
+export type Candidate = FileToken & {
+  size: number;
+  load: () => Promise<Picture>;
+};
 
 function localPath(cwd: string, raw: string) {
   let name = raw;
@@ -61,22 +76,28 @@ function oncePerKey<T, R>(
   };
 }
 
-async function pictureAt(
-  path: string,
-  signal?: AbortSignal,
-): Promise<Picture | undefined> {
-  if (path.matchAll(SNAPSHOT).next().value?.[0] === path) {
-    return readSnapshot(path);
-  }
+async function inspect(path: string, info: Stats) {
+  if (!info.isFile()) return;
   const mimeType = await detectSupportedImageMimeTypeFromFile(path);
-  if (mimeType) {
-    return {
-      type: "image",
-      data: await readFile(path, {encoding: "base64", signal}),
-      mimeType,
-      path,
-    };
-  }
+  if (!mimeType) return;
+  return {
+    size: info.size,
+    async load(): Promise<Picture> {
+      if (info.size > MAX_IMAGE_BYTES) {
+        throw new RangeError(
+          `Image exceeds 50 MiB. Choose a smaller file: ${path}`,
+        );
+      }
+      const bytes = await readImageBytes(path, info).catch((cause: unknown) => {
+        throw new Error(
+          `Cannot read image. Check access and paste again: ${path}`,
+          {cause},
+        );
+      });
+      if (!bytes) throw new Error(`Image changed. Paste it again: ${path}`);
+      return {type: "image", data: bytes.toString("base64"), mimeType, path};
+    },
+  };
 }
 
 function remoteToken(text: string, end: number) {
@@ -88,17 +109,23 @@ function remoteToken(text: string, end: number) {
   return /:\/\/|^(?:[('"<]*\/\/|\\\\)|^[^/]+@[^/]+:/u.test(token);
 }
 
+async function regularFile(path: string) {
+  return (await imageStat(path).catch(() => {}))?.isFile();
+}
+
 async function wholeFile(cwd: string, raw: string) {
   if (!/\s/u.test(raw) || raw.includes("://")) return;
   const path = localPath(cwd, raw);
-  if (path && (await stat(path).catch(() => {}))?.isFile()) return path;
+  if (path && (await regularFile(path))) return path;
 }
 
 // A quoted or explicit path owns its spaces, even if the file is missing.
 function mentionStarts(text: string, previous: number, end: number) {
   const from = Math.max(previous, end - 4096);
   const line = from + text.slice(from, end).lastIndexOf("\n") + 1;
-  const starts = text.slice(line, end).matchAll(/(?<!\\)[\s([{<,=`](?=\S)/gu);
+  const starts = text
+    .slice(line, end)
+    .matchAll(/(?<!\\)[\s([{<,;:=`«“](?=\S)/gu);
   const offsets = [line, ...Array.from(starts, (m) => line + m.index + 1)];
 
   const quote = text.charAt(end);
@@ -106,13 +133,28 @@ function mentionStarts(text: string, previous: number, end: number) {
     const opening = offsets.findLast((at) => text.charAt(at) === quote);
     if (opening !== undefined) return [opening];
   }
-  const explicit = offsets.findLast((at) =>
-    /^[^\s/]*\//u.test(text.slice(at, end)),
-  );
-  if (explicit !== undefined) return [explicit];
+  // A rooted path owns even a spaced parent. For relative parents, try the
+  // longest spelling first, not just the word immediately before the slash.
+  let last = end;
+  for (const at of offsets) {
+    const rest = text.slice(at, end);
+    const token = /^\S+/u.exec(rest)?.[0];
+    if (
+      !token?.includes("/") ||
+      token === "/" ||
+      remoteToken(text, at + token.length)
+    ) {
+      continue;
+    }
+    if (/[,;:!?.)}\]]\s/u.test(rest)) continue;
+    if (/^(?:~?|\.\.?)\//u.test(token)) return [at];
+    // A slash in prose ("input/output then shot.png") is not a root.
+    if (!/^\S+\s+\S+\s/u.test(rest)) last = at;
+  }
   // Bound filesystem probes for a long line of prose.
-  if (offsets.length > 32) offsets.splice(1, offsets.length - 32);
-  return offsets;
+  const possible = offsets.filter((at) => at <= last);
+  if (possible.length > 32) possible.splice(1, possible.length - 32);
+  return possible;
 }
 
 function mention(
@@ -136,43 +178,42 @@ function mention(
 export async function candidates(
   text: string,
   cwd: string,
-  signal?: AbortSignal,
 ): Promise<Candidate[]> {
-  if (signal?.aborted) return [];
   const result: Candidate[] = [];
+  let probes = 0;
   const read = oncePerKey(
     async (path: string) => {
-      if ((await stat(path)).isFile() && !signal?.aborted) {
-        return pictureAt(path, signal);
-      }
+      if (++probes > MAX_PROBES) return;
+      const info = await imageStat(path);
+      return inspect(path, info);
     },
     (path) => path,
   );
   const raw = text.trim();
   const whole = IMAGE_NAME.test(raw) ? await wholeFile(cwd, raw) : undefined;
-  if (whole && !signal?.aborted) {
-    const picture = await read(whole).catch(() => {});
+  if (whole) {
+    const image = await read(whole).catch(() => {});
     const start = text.indexOf(raw);
-    return picture && !signal?.aborted
-      ? [{start, end: start + raw.length, path: whole, picture}]
+    return image
+      ? [{start, end: start + raw.length, path: whole, ...image}]
       : [];
   }
   const endings =
-    /\.(?:png|jpe?g|webp|gif|bmp)(?=$|[\s'",;:!?)\]}>«»\u0060]|\.(?:\s|$))/giu;
+    /\.(?:png|jpe?g|webp|gif|bmp)(?=$|[\s'",;:!?)\]}>«»”\u0060]|\.(?:\s|$))/giu;
   let previous = 0;
   for (const match of text.matchAll(endings)) {
-    if (signal?.aborted) return [];
+    if (probes > MAX_PROBES) break;
     const end = match.index + match[0].length;
-    const starts = mentionStarts(text, previous, end);
+    const starts = remoteToken(text, end)
+      ? []
+      : mentionStarts(text, previous, end);
     previous = end;
-    if (remoteToken(text, end)) continue;
     for (const start of starts) {
       const file = mention(text, cwd, start, end);
       if (!file) continue;
-      const picture = await read(file.path).catch(() => {});
-      if (signal?.aborted) return [];
-      if (!picture) continue;
-      result.push({...file, picture});
+      const image = await read(file.path).catch(() => {});
+      if (!image) continue;
+      result.push({...file, ...image});
       previous = file.end;
       break;
     }
@@ -180,44 +221,63 @@ export async function candidates(
   return result;
 }
 
+// A new absolute path separates unquoted drops, but not inside shell quotes.
+function* pathLines(text: string) {
+  const boundaries =
+    /'(?:'\\''|[^'\r\n])*'|"(?:\\.|[^"\\\r\n])*"|[\r\n]|[ \t](?=\/)/gu;
+  let start = 0;
+  for (const match of text.matchAll(boundaries)) {
+    if (match[0].length > 1) continue;
+    yield {raw: text.slice(start, match.index), start};
+    start = match.index + 1;
+  }
+  yield {raw: text.slice(start), start};
+}
+
+async function droppedFile(cwd: string, raw: string) {
+  const name =
+    /^(?:'(?:'\\''|[^'])*'|"(?:\\.|[^"\\])*"|(?:\\.|[^\s\\])+)(?=\s|$)/u.exec(
+      raw,
+    )?.[0];
+  if (!name) return;
+  const path = localPath(cwd, name);
+  if (!path) return;
+  // Finder supplies unquoted names with spaces. Extend only to a real file.
+  if (!/\.[\w-]+['"]?$/u.test(name) && name.length < raw.length) {
+    const rest = /^.*?\.[\w-]+(?=\s|$)/u.exec(raw)?.[0];
+    if (rest) {
+      const longer = await wholeFile(cwd, rest);
+      if (longer) return {path: longer, length: rest.length};
+    }
+    // Don't attach a cwd suffix of a missing path with spaces.
+    if (/^(?:~?|\.\.?)\//u.test(name) && !(await regularFile(path))) return;
+  }
+  if (/^(?:['"]|~?\/|\.\.?\/)/u.test(name) || /\.[\w-]+$/u.test(name)) {
+    return {path, length: name.length};
+  }
+}
+
 async function parsePaths(text: string, cwd: string) {
   const files: FileToken[] = [];
   if (text.includes("://") || text.includes("\0")) return;
-  // A fresh absolute path can also separate two unquoted names with spaces.
-  for (const line of text.matchAll(/[^\r\n]+?(?=[\r\n]|[ \t]\/|$)/gu)) {
-    const raw = line[0].trim();
+  for (const line of pathLines(text)) {
+    const raw = line.raw.trim();
     if (!raw) continue;
-    const offset = line.index + line[0].indexOf(raw);
+    if (files.length >= MAX_PROBES) throw new PasteError(text, REVIEW_BATCH);
+    const offset = line.start + line.raw.indexOf(raw);
     const whole = await wholeFile(cwd, raw);
     if (whole) {
       files.push({path: whole, start: offset, end: offset + raw.length});
       continue;
     }
-    const token =
-      /(?:'(?:'\\''|[^'])*'|"(?:\\.|[^"\\])*"|(?:\\.|[^\s\\])+)(?=\s|$)/guy;
     let at = 0;
     while (at < raw.length) {
-      token.lastIndex = at;
-      const match = token.exec(raw);
-      if (!match) return;
-      let name = match[0];
-      let path = localPath(cwd, name);
-      if (!path) return;
-      // Finder also supplies unquoted names with spaces. Extend only to a real file.
-      if (!/\.[\w-]+['"]?$/u.test(name) && token.lastIndex < raw.length) {
-        const rest = raw.slice(at).match(/^.*?\.[\w-]+(?=\s|$)/u)?.[0];
-        const longer = rest && (await wholeFile(cwd, rest));
-        if (rest && longer) {
-          name = rest;
-          path = longer;
-          token.lastIndex = at + name.length;
-        }
-      }
-      if (!/^(?:['"]|~?\/|\.\.?\/)/u.test(name) && !/\.[\w-]+$/u.test(name)) {
-        return;
-      }
-      files.push({path, start: offset + at, end: offset + token.lastIndex});
-      at = token.lastIndex;
+      if (files.length >= MAX_PROBES) throw new PasteError(text, REVIEW_BATCH);
+      const file = await droppedFile(cwd, raw.slice(at));
+      if (!file) return;
+      const start = offset + at;
+      files.push({path: file.path, start, end: start + file.length});
+      at += file.length;
       while (at < raw.length && /\s/u.test(raw.charAt(at))) at++;
     }
   }
@@ -236,21 +296,37 @@ async function capture(
   files: FileToken[],
   source: "text" | "files",
 ): Promise<Draft | undefined> {
-  const draft: Part[] = [];
-  const read = oncePerKey(pictureAt, (path) => path);
-  let at = 0;
+  const images: Candidate[] = [];
+  const metadata = oncePerKey(imageStat, (path) => path);
+  let remaining = MAX_IMAGE_BYTES;
+  let count = 0;
+  const detect = oncePerKey(
+    async ({path, info}: {path: string; info: Stats}) => {
+      const image = await inspect(path, info);
+      if (!image) return;
+      remaining -= image.size;
+      count++;
+      if (count > 6 || remaining < 0) {
+        throw new PasteError(text, REVIEW_BATCH);
+      }
+      return image;
+    },
+    ({path}) => path,
+  );
   for (const {path, start, end} of files) {
     try {
-      const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
-        if (
-          source === "files" ||
-          (error.code !== "ENOENT" &&
-            error.code !== "ENOTDIR" &&
-            error.code !== "ENAMETOOLONG")
-        ) {
-          throw error;
-        }
-      });
+      const info = await metadata(path).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (
+            source === "files" ||
+            (error.code !== "ENOENT" &&
+              error.code !== "ENOTDIR" &&
+              error.code !== "ENAMETOOLONG")
+          ) {
+            throw error;
+          }
+        },
+      );
       // An executable or unresolved dotted command (python3.12) isn't a drop.
       if (
         source === "text" &&
@@ -260,25 +336,43 @@ async function capture(
         return;
       }
       if (!info?.isFile()) continue;
-      const picture = await read(path);
-      if (!picture) {
-        if (IMAGE_NAME.test(path)) {
-          throw new TypeError("Unsupported image format");
-        }
-        continue;
+      const image = await detect({path, info});
+      if (image) images.push({path, start, end, ...image});
+      else if (IMAGE_NAME.test(path)) {
+        throw new PasteError(
+          text,
+          `Unsupported image. Try a PNG or JPEG: ${path}`,
+        );
       }
-      if (start > at) draft.push(text.slice(at, start));
-      draft.push(picture);
-      at = end;
     } catch (cause) {
+      if (cause instanceof PasteError) throw cause;
       throw new PasteError(
         text,
-        `Cannot attach ${path}. Check that it is a readable, supported image and paste again.`,
+        `Cannot read file. Check access and paste again: ${path}`,
         cause,
       );
     }
   }
-  if (!at) return;
+  if (images.length === 0) return;
+  const draft: Part[] = [];
+  const read = oncePerKey(
+    (image: Candidate) => image.load(),
+    (image) => image.path,
+  );
+  let at = 0;
+  for (const image of images) {
+    if (image.start > at) draft.push(text.slice(at, image.start));
+    try {
+      draft.push(await read(image));
+    } catch (cause) {
+      throw new PasteError(
+        text,
+        cause instanceof Error ? cause.message : "Cannot read image.",
+        cause,
+      );
+    }
+    at = image.end;
+  }
   if (at < text.length) draft.push(text.slice(at));
   return draft;
 }
@@ -324,7 +418,15 @@ async function writeDraft(draft: Draft) {
 }
 
 export async function* copies(text: string) {
-  const read = oncePerKey(readSnapshot, (path) => path);
+  let remaining = MAX_IMAGE_BYTES;
+  const read = oncePerKey(
+    async (path: string) => {
+      const picture = await readSnapshot(path, remaining);
+      if (picture) remaining -= Buffer.byteLength(picture.data, "base64");
+      return picture;
+    },
+    (path) => path,
+  );
   for (const match of text.matchAll(SNAPSHOT)) {
     const start = match.index;
     const end = start + match[0].length;
@@ -337,12 +439,17 @@ export async function* copies(text: string) {
 export async function pastedText(text: string, cwd: string) {
   const parts: Part[] = [];
   let start = 0;
+  let missing = false;
   for await (const copy of copies(text)) {
+    if (copy.part.type === "missing") missing = true;
     parts.push(text.slice(start, copy.start), copy.part);
     start = copy.end;
   }
   if (start) {
-    return {text: "", draft: joinDraft(parts, [text.slice(start)])};
+    return {
+      text: missing ? text : "",
+      draft: joinDraft(parts, [text.slice(start)]),
+    };
   }
   return {text, draft: await pastedPaths(text, cwd)};
 }
@@ -389,7 +496,10 @@ async function waylandClipboard(): Promise<NativeClipboard | undefined> {
       return image ? read(image) : null;
     },
     async getText() {
-      return (await read("text"))?.toString() ?? null;
+      const type =
+        types.find((value) => /^text\/plain(?:;|$)/iu.test(value)) ??
+        types.find((value) => value === "UTF8_STRING" || value === "text");
+      return type ? (await read(type)).toString() : null;
     },
   };
 }

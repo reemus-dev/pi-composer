@@ -22,7 +22,8 @@ Paths below are relative to `src/` unless noted.
   without listing stale attempts as queued or matching them to new sends. Pi's
   idle and pending flags don't cover its separate compaction queue. Check
   rewrites before and after Composer's input hook without trying to reverse
-  arbitrary changes.
+  arbitrary changes. After two failed sends, verify `↑` reaches both drafts.
+  Withdraw a queue and press Undo. The retrieved input must remain available.
 - **Return from a dialog** (`editor.ts`, `transfer.ts`). Recall a prompt with
   tabs, CRLF and an image. Close a non-overlay `ui.custom` dialog. A text round
   trip must not flatten the draft, move the cursor or create an Undo step.
@@ -58,7 +59,10 @@ Check Neovim now and reuse these cases for a future Rex external-editor mode:
 - **Review images.** Try the
   [attachment checklist](design.md#review-image-paths) on external return and
   from a mixed paste. Check scrolling, bulk actions, Home/End and two
-  consecutive Esc presses. Keep existing attachments intact.
+  consecutive Esc presses. Keep existing attachments intact. After `:wq`, try an
+  immediate extra Enter with and without a review. Do not send or confirm.
+  Reopen with the review button after editing. Try seven dropped files and a
+  changed file between preview and confirmation.
 - **Deduplicate images.** Paste A, B, A alongside a literal `[Image 1]`. Expect
   references 1, 2, 1 and two image blocks. Delete the first reference, undo,
   copy, retrieve from the queue and reopen. Verify all positions and pixels,
@@ -77,8 +81,8 @@ Check Neovim now and reuse these cases for a future Rex external-editor mode:
   and mixed drafts. Preserve typed newlines and indentation. Keep word and line
   selection usable. With copy-on-select off, clicking History Copy must copy the
   same selection as the keyboard shortcut, not the entire message.
-- **Cycling** (`cycling.ts`, `editor.ts`). Switch from `↑` to `Ctrl+↑` and back
-  past the newest prompt. Restore the original draft and cursor. With no
+- **Cycling** (`cycling.ts`, `editor.ts`). Switch from `↑` to `Alt+Shift+↑` and
+  back past the newest prompt. Restore the original draft and cursor. With no
   history, `↑` must not trap the next `↓`. Clear stale alerts, hover and
   preferred column on recall. Check rapid input on a cold scan without
   discarding the keystrokes Composer already queues.
@@ -89,7 +93,8 @@ Check Neovim now and reuse these cases for a future Rex external-editor mode:
 - **Editing controls** (`keys.ts`, `editing.ts`, `editor.ts`). Undo a backslash
   plus Enter in one step. Respect remapped submit, newline and picker actions
   where Pi provides them. Check that the Undo button and keyboard Undo stay
-  available together, including after clearing a draft.
+  available together, including after clearing a draft. Stash an image, run
+  `/reload`, then restore it. `/new` starts with a separate stash.
 - **Visual details** (`border.ts`, `layout.ts`, `preview.ts`). Reserve space for
   draft actions during long status messages. Show one caret before a chip with
   hardware cursors. Omit generated temporary filenames from captions.
@@ -112,7 +117,8 @@ Check Neovim now and reuse these cases for a future Rex external-editor mode:
 
 Use real mouse input, the system clipboard and the configured external editor
 with synthetic content. Repeat with and without Presentable, across narrow and
-wide terminals and both themes. Check `Ctrl+↑/↓` with Pi's prompt jumps
-remapped, reopen saved sessions, and verify that only one extension handles each
-action. Keep the stash session-local and Pi sessions as the only durable
-history.
+wide terminals and both themes. Check the default directory shortcuts, then try
+[custom shortcuts](../../README.md#customize-shortcuts) after `/reload`. Open
+History from `/composer-history` and from the button with a draft in progress.
+Reopen saved sessions and verify that only one extension handles each action.
+Keep the stash session-local and Pi sessions as the only durable history.

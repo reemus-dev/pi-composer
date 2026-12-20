@@ -1,3 +1,4 @@
+import {basename} from "node:path";
 import type {KeybindingsManager, Theme} from "@earendil-works/pi-coding-agent";
 import {
   isKeyRelease,
@@ -16,7 +17,7 @@ import {
 import type {Picture} from "./draft.js";
 import {preview} from "./preview.js";
 
-type Item = {picture: Picture; path: string};
+type Item = {path: string; size: number; load(): Promise<Picture>};
 const SELECT_ALL = -2;
 const DESELECT_ALL = -1;
 
@@ -29,6 +30,9 @@ export class Review {
   private listWidth = 0;
   private confirm?: {y: number; x: number; width: number};
   private bodyHeight = 0;
+  private disposed = false;
+  private loading = false;
+  private picture?: Picture | null;
 
   constructor(
     private readonly tui: TUI,
@@ -38,6 +42,53 @@ export class Review {
     private readonly done: (selected: ReadonlySet<number>) => void,
   ) {
     this.selected = new Set(items.keys());
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.picture = undefined;
+  }
+
+  // One read at a time. If focus changes, skip directly to the latest file.
+  private async load(item: Item) {
+    this.loading = true;
+    let picture: Picture | null;
+    try {
+      picture = await item.load();
+    } catch {
+      picture = null;
+    }
+    this.loading = false;
+    if (this.disposed) return;
+    if (item === this.items[this.focus]) this.picture = picture;
+    this.tui.requestRender();
+  }
+
+  private detail(item: Item, width: number, height: number) {
+    if (height < 1 || this.disposed) return [];
+    const name = replaceControlCharacters(basename(item.path));
+    if (!this.picture) {
+      if (this.picture === null) {
+        return [
+          this.theme.fg(
+            "error",
+            truncateToWidth(`Preview unavailable · ${name}`, width),
+          ),
+        ];
+      }
+      if (!this.loading) void this.load(item);
+      return [
+        this.theme.fg("muted", truncateToWidth(`Loading… ${name}`, width)),
+      ];
+    }
+    // Attachment numbers only exist once the selection is merged into the draft.
+    const lines = preview(this.picture, 1, width, height, this.theme);
+    const size = `${Math.ceil(item.size / 1024)} KB`;
+    lines.pop();
+    lines.push(
+      this.theme.fg("muted", truncateToWidth(`${name}  ·  ${size}`, width)),
+    );
+    return lines;
   }
 
   private activate() {
@@ -51,11 +102,13 @@ export class Review {
   }
 
   private move(index: number) {
-    this.focus = Math.max(SELECT_ALL, Math.min(index, this.items.length - 1));
+    const next = Math.max(SELECT_ALL, Math.min(index, this.items.length - 1));
+    if (next !== this.focus) this.picture = undefined;
+    this.focus = next;
   }
 
   handleInput(data: string) {
-    if (isKeyRelease(data)) return;
+    if (this.disposed || isKeyRelease(data)) return;
     if (matchesKey(data, Key.escape)) {
       if (isKeyRepeat(data)) return;
       if (this.escaped) this.done(new Set());
@@ -78,7 +131,14 @@ export class Review {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (event.type === "click" || event.type === "press") this.escaped = false;
+    if (this.disposed) return {handled: true};
+    if (
+      event.type === "click" ||
+      event.type === "press" ||
+      event.type === "wheel"
+    ) {
+      this.escaped = false;
+    }
     if (event.type === "wheel") {
       this.move(this.focus + (event.wheelDelta ?? 0));
     } else if (event.type === "click" && event.button === "left") {
@@ -94,7 +154,7 @@ export class Review {
       }
       const target = this.targets.get(event.y);
       if (target !== undefined && event.x >= 0 && event.x < this.listWidth) {
-        this.focus = target;
+        this.move(target);
         this.activate();
       }
     }
@@ -111,7 +171,13 @@ export class Review {
       const line = truncateToWidth(marker + label, width, "…", true);
       lines.push(active ? this.theme.bg("selectedBg", line) : line);
     };
-    add(SELECT_ALL, "Select all");
+    const position = `${Math.max(0, this.focus) + 1}/${this.items.length}`;
+    const gap = width - 12 - position.length;
+    add(
+      SELECT_ALL,
+      "Select all" +
+        (gap > 0 ? " ".repeat(gap) + this.theme.fg("muted", position) : ""),
+    );
     add(DESELECT_ALL, "Deselect all");
 
     const count = height - lines.length;
@@ -143,12 +209,11 @@ export class Review {
   private hints(width: number, height: number) {
     const accent = (text: string) => this.theme.fg("accent", text);
     const muted = (text: string) => this.theme.fg("muted", text);
-    const confirm = this.keys.getKeys("tui.select.confirm")[0] ?? "enter";
-    const enter =
-      accent(confirm === "enter" ? "Enter" : confirm) + muted(" Continue");
+    const key = this.keys.getKeys("tui.select.confirm")[0] ?? "enter";
+    const enter = accent(key === "enter" ? "Enter" : key) + muted(" Continue");
     const escape =
       accent(this.escaped ? "Esc again" : "Esc twice") +
-      muted(" · Keep all as paths");
+      muted(width >= 29 ? " · Keep all as paths" : " · Paths only");
     const up = this.keys.getKeys("tui.select.up")[0];
     const down = this.keys.getKeys("tui.select.down")[0];
     const move =
@@ -160,22 +225,35 @@ export class Review {
     const jumps = accent("Home/End") + muted(" First/last  ");
     const apply = enter + "  " + escape;
     const full = controls + "  " + apply;
-    if (visibleWidth(jumps + full) <= width) return [jumps + full];
-    if (visibleWidth(full) <= width) return [full];
-    if (height === 5 && visibleWidth(apply) > width) {
-      return [this.escaped ? escape : enter + muted("  Esc twice")];
-    }
-    const footer = visibleWidth(apply) <= width ? [apply] : [enter, escape];
-    if (height >= 9) {
-      footer.unshift(
+    const footer: string[] = [];
+    let prefix = "";
+    if (visibleWidth(jumps + full) <= width) prefix = jumps + controls + "  ";
+    else if (visibleWidth(full) <= width) prefix = controls + "  ";
+    else if (height >= 9 && visibleWidth(controls) <= width) {
+      footer.push(
         visibleWidth(jumps + controls) <= width ? jumps + controls : controls,
       );
     }
-    return footer;
+    const confirm = {
+      y: footer.length,
+      x: visibleWidth(prefix),
+      width: Math.min(width, visibleWidth(enter)),
+    };
+    if (visibleWidth(apply) <= width) footer.push(prefix + apply);
+    else if (height > 5) footer.push(enter, escape);
+    else if (this.escaped) {
+      return {footer: [escape], confirm: undefined};
+    } else {
+      const hint =
+        width >= visibleWidth(enter) + 11 ? "  Esc twice" : "  Esc ×2";
+      footer.push(enter + muted(hint));
+    }
+    return {footer, confirm};
   }
 
   render(width: number, reserved: number): string[] {
     this.targets.clear();
+    this.confirm = undefined;
     if (width < 1) return [];
     const height = Math.max(
       5,
@@ -183,7 +261,7 @@ export class Review {
     );
     const muted = (text: string) => this.theme.fg("muted", text);
     const border = (text: string) => this.theme.fg("borderMuted", text);
-    const footer = this.hints(width, height);
+    const {footer, confirm} = this.hints(width, height);
     const title =
       border("── ") +
       this.theme.fg("accent", this.theme.bold("Review attachments")) +
@@ -193,14 +271,25 @@ export class Review {
       width,
     );
     const header: string[] = [];
-    if (height >= 5 + footer.length + explanation.length) {
+    if (
+      width >= visibleWidth(title) &&
+      height >= 5 + footer.length + explanation.length
+    ) {
       header.push(
         title + border("─".repeat(Math.max(0, width - visibleWidth(title)))),
       );
     }
     if (height >= 3 + footer.length + explanation.length) {
       header.push(...explanation.map(muted));
-    } else header.push(muted("Checked: attach · Unchecked: text"));
+    } else {
+      header.push(
+        muted(
+          width >= 33
+            ? "Checked: attach · Unchecked: text"
+            : "✓ Attach · □ Text",
+        ),
+      );
+    }
 
     const split = width >= 76;
     this.listWidth = split ? Math.floor(width * 0.4) : width;
@@ -211,19 +300,12 @@ export class Review {
     const body = room - Number(showPath);
     const listHeight = split
       ? body
-      : Math.min(body, Math.max(3, Math.floor(body / 2)));
+      : Math.max(3, 2 + Math.floor((body - 2) / 2));
     const lines = this.list(header.length, listHeight);
-    const index = Math.max(0, this.focus);
-    const item = this.items[index];
+    const item = this.items[this.focus];
     const x = split ? this.listWidth + 3 : 0;
     const detail = item
-      ? preview(
-          item.picture,
-          index + 1,
-          width - x,
-          split ? body : body - lines.length,
-          this.theme,
-        )
+      ? this.detail(item, width - x, split ? body : body - lines.length)
       : [];
     if (split) {
       const divider = border(" │ ");
@@ -237,22 +319,16 @@ export class Review {
     // Keep click targets steady when the next preview is shorter.
     this.bodyHeight = Math.min(body, Math.max(this.bodyHeight, lines.length));
     while (lines.length < this.bodyHeight) lines.push("");
-    if (showPath && item) {
+    if (showPath) {
       lines.push(
-        muted(truncateToWidth(replaceControlCharacters(item.path), width)),
+        item
+          ? muted(truncateToWidth(replaceControlCharacters(item.path), width))
+          : "",
       );
     }
-    const action = footer.findIndex((line) => line.includes(" Continue"));
-    const label = this.keys.getKeys("tui.select.confirm")[0] ?? "enter";
-    const key = label === "enter" ? "Enter" : label;
-    const actionLine = footer[action];
-    this.confirm = actionLine
-      ? {
-          y: header.length + lines.length + action,
-          x: visibleWidth(actionLine.slice(0, actionLine.indexOf(key))),
-          width: visibleWidth(key + " Continue"),
-        }
-      : undefined;
+    if (confirm) {
+      this.confirm = {...confirm, y: header.length + lines.length + confirm.y};
+    }
     return [
       ...header.map((line) => truncateToWidth(line, width)),
       ...lines,

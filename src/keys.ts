@@ -21,17 +21,29 @@ const DELETIONS = [
   ["tui.editor.deleteToLineEnd", "line", false],
 ] as const;
 
-export function pasteKey(data: string, keys: KeybindingsManager) {
-  const action = "app.clipboard.pasteImage";
-  if (keys.matches(data, action)) return true;
-  // Pi defaults to Ctrl+V on macOS. Respect remaps and explicit opt-outs.
-  if (
-    !matchesKey(data, "alt+v") ||
-    keys.getUserBindings()[action] !== undefined
-  ) {
-    return false;
+const SHORTCUTS = [
+  ["stash"],
+  ["review"],
+  ["history"],
+  ["previousPrompt", "alt+shift+up"],
+  ["nextPrompt", "alt+shift+down"],
+] as const;
+
+export function composerShortcut(data: string, keys: KeybindingsManager) {
+  // Pi retains custom IDs in user bindings but resolves only its own actions.
+  // Read at dispatch because /reload updates bindings after creating the editor.
+  const user = keys.getUserBindings();
+  for (const [action, fallback] of SHORTCUTS) {
+    const binding = user[`composer.${action}`] ?? fallback;
+    if (binding === undefined) continue;
+    const options = Array.isArray(binding) ? binding : [binding];
+    if (!options.some((key) => matchesKey(data, key))) continue;
+    const claimed = Object.values(keys.getResolvedBindings()).flat();
+    if (claimed.some((key) => key !== undefined && matchesKey(data, key))) {
+      return;
+    }
+    return action;
   }
-  return !Object.values(keys.getResolvedBindings()).flat().includes("alt+v");
 }
 
 function printable(data: string) {
@@ -42,15 +54,30 @@ function printable(data: string) {
 export class EditingKeys {
   private backwards?: boolean;
 
-  handle(data: string, keys: KeybindingsManager, editing: Editing) {
-    const jump = this.backwards;
+  cancelJump() {
     this.backwards = undefined;
+  }
+
+  takeJump(data: string, keys: KeybindingsManager) {
+    const backwards = this.backwards;
+    this.cancelJump();
+    if (backwards === undefined) return;
+    if (
+      keys.matches(data, "app.interrupt") ||
+      keys.matches(data, "tui.editor.jumpForward") ||
+      keys.matches(data, "tui.editor.jumpBackward")
+    ) {
+      return "cancel";
+    }
+    const text = printable(data);
+    if (text) return {text, backwards};
+  }
+
+  handle(data: string, keys: KeybindingsManager, editing: Editing) {
     if (keys.matches(data, "tui.editor.jumpForward")) {
-      if (jump === undefined) this.backwards = false;
+      this.backwards = false;
     } else if (keys.matches(data, "tui.editor.jumpBackward")) {
-      if (jump === undefined) this.backwards = true;
-    } else if (jump !== undefined && printable(data)) {
-      editing.jump(printable(data), jump);
+      this.backwards = true;
     } else if (keys.matches(data, "tui.editor.undo")) {
       editing.undoEdit();
     } else if (keys.matches(data, "tui.editor.yank")) {

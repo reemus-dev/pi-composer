@@ -69,6 +69,10 @@ export function replace(
   };
 }
 
+export function longPaste(text: string) {
+  return text.length > 1000 || text.split("\n").length > 10;
+}
+
 export function numbered(draft: Draft) {
   const images = new Map<string, number>();
   let next = 1;

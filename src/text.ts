@@ -8,8 +8,13 @@ export function escapePattern(text: string) {
   return text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
+export function safeText(text: string) {
+  return stripTerminalSequences(text.replaceAll(/\r\n?/gu, "\n")).replaceAll(
+    /[^\P{Cc}\n\t]/gu,
+    "",
+  );
+}
+
 export function clean(text: string) {
-  return stripTerminalSequences(text.replaceAll(/\r\n?/gu, "\n"))
-    .replaceAll("\t", "    ")
-    .replaceAll(/[^\P{Cc}\n]/gu, "");
+  return safeText(text).replaceAll("\t", "    ");
 }

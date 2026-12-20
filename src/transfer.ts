@@ -2,13 +2,15 @@ import {
   type Chip,
   type Draft,
   join,
+  longPaste,
   numbered,
   type Part,
+  type Picture,
   plain,
 } from "./draft.js";
-import {type Candidate, candidates, copies} from "./media.js";
+import {type Candidate, candidates, copies, MAX_IMAGE_BYTES} from "./media.js";
 import {imagePath, snapshotPath} from "./paths.js";
-import {clean} from "./text.js";
+import {clean, safeText} from "./text.js";
 
 export function pasteText(text: string) {
   // Some terminals encode Ctrl+J and other pasted controls as CSI-u.
@@ -39,24 +41,73 @@ function substitute(text: string, spans: Span[]) {
   return join(parts, [text.slice(at)]);
 }
 
-// A repeated path has one checklist row. Different paths are separate choices
-// even if they happen to contain identical pixels.
-export function choices(text: string, paths: Candidate[], fixed: Span[] = []) {
-  const groups = Map.groupBy(paths, ({path}) => path);
-  const items = [...groups.values()].map(([item]) => item!);
+// Each distinct path gets one checklist row. Load the selected pixels once,
+// even when the same path appears in multiple pastes.
+function choices(
+  paths: Candidate[],
+  build: (selected: ReadonlyMap<string, Picture>) => Draft,
+) {
+  const items = [...new Map(paths.map((item) => [item.path, item])).values()];
   return {
     items,
-    apply(selected: ReadonlySet<number>) {
-      const spans = [...fixed];
-      for (const [index, item] of items.entries()) {
-        if (!selected.has(index)) continue;
-        for (const {start, end} of groups.get(item.path)!) {
-          spans.push({start, end, part: item.picture});
-        }
+    literal: () => build(new Map()),
+    async apply(selected: ReadonlySet<number>) {
+      const chosen = items.filter((_, index) => selected.has(index));
+      if (chosen.reduce((sum, item) => sum + item.size, 0) > MAX_IMAGE_BYTES) {
+        throw new RangeError("Select fewer images (50 MiB maximum).");
       }
-      return substitute(text, spans);
+      const pictures = new Map<string, Picture>();
+      for (const item of chosen) pictures.set(item.path, await item.load());
+      return build(pictures);
     },
   };
+}
+
+function references(
+  paths: Candidate[],
+  selected: ReadonlyMap<string, Picture>,
+) {
+  return paths.flatMap(({start, end, path}) => {
+    const part = selected.get(path);
+    return part ? [{start, end, part}] : [];
+  });
+}
+
+export type Choices = ReturnType<typeof choices>;
+
+export async function reviewDraft(draft: Draft, cwd: string) {
+  const blocks: {part: Part; text: string; paths: Candidate[]}[] = [];
+  for (const part of draft) {
+    let text = "";
+    if (typeof part === "string") text = part;
+    else if (part.type === "paste") text = part.text;
+    const paths = text.includes(".") ? await candidates(text, cwd) : [];
+    blocks.push({part, text, paths});
+  }
+  return choices(
+    blocks.flatMap((block) => block.paths),
+    (selected) => {
+      const parts: Part[] = [];
+      for (const {part, text, paths} of blocks) {
+        const spans = references(paths, selected);
+        if (spans.length === 0) {
+          parts.push(part);
+          continue;
+        }
+        // Keep long fragments on either side of an attachment collapsed.
+        for (const piece of substitute(text, spans)) {
+          if (
+            typeof part !== "string" &&
+            typeof piece === "string" &&
+            longPaste(piece)
+          ) {
+            parts.push({type: "paste", text: piece});
+          } else parts.push(piece);
+        }
+      }
+      return join(parts);
+    },
+  );
 }
 
 function unchangedPastes(draft: Draft, before: string, after: string) {
@@ -89,32 +140,33 @@ function outside(text: string, spans: Span[]) {
   return masked + text.slice(at);
 }
 
-type Reference = {part: Chip; path: string};
+type References = Map<string, Map<string, Chip>>;
 
 // Match our own Markdown links, including destinations without angle brackets.
 // A changed destination is a new path to review, never proof of identity.
-function links(value: string, refs: Map<string, Reference>) {
+function links(value: string, refs: References) {
   const fixed: Span[] = [];
   const changed: number[] = [];
   const link =
-    /(!\[(?:Image|missing image) \d+(?: attached)*\])(?:\((?:<([^>\n]*)>|([^()\n]*))\))?/gu;
+    /(!\[(?:Image|missing image) \d+(?: attached)*\])\((?:<([^>\n]*)>|([^()\n]*))\)/gu;
   let text = "";
   let at = 0;
   for (const match of value.matchAll(link)) {
-    const ref = refs.get(match[1]!);
-    if (!ref) continue;
+    const known = refs.get(match[1]!);
+    const path = match[2] ?? match[3] ?? "";
+    if (!known || /^(?:[a-z][\w+.-]*:|\/\/|#)/iu.test(path)) continue;
     text += value.slice(at, match.index);
-    const path = match[2] ?? match[3];
-    if (path === ref.path) {
+    const part = known.get(path);
+    if (part) {
       fixed.push({
         start: text.length,
         end: text.length + match[0].length,
-        part: ref.part,
+        part,
       });
       text += match[0];
     } else {
       changed.push(text.length);
-      text += path ?? "";
+      text += path;
     }
     at = match.index + match[0].length;
   }
@@ -124,15 +176,16 @@ function links(value: string, refs: Map<string, Reference>) {
 // Pi edits Markdown. A link distinguishes the captured image from a literal
 // path, even if the file changes while the editor is open.
 export async function externalEdit(draft: Draft) {
-  const refs = new Map<string, Reference>();
+  const refs: References = new Map();
   const literal = plain(draft, true);
-  const labels = new Map<number, string>();
+  const labels = new Map<string, string>();
   let text = "";
   for (const {part, number, text: label} of numbered(draft)) {
     if (typeof part === "string") text += part;
     else if (part.type === "paste") text += part.text;
     else {
-      let ref = labels.get(number);
+      const key = `${number}:${part.type === "image" ? (part.path ?? "") : ""}`;
+      let ref = labels.get(key);
       if (!ref) {
         let path = part.type === "image" ? await imagePath(part) : "";
         if (part.type === "image" && /[<>\p{Cc}]/u.test(path)) {
@@ -140,9 +193,11 @@ export async function externalEdit(draft: Draft) {
         }
         let name = `!${label}`;
         while (literal.includes(name)) name = name.replace("]", " attached]");
-        refs.set(name, {path, part});
+        const known = refs.get(name) ?? new Map<string, Chip>();
+        known.set(path, part);
+        refs.set(name, known);
         ref = `${name}(<${path}>)`;
-        labels.set(number, ref);
+        labels.set(key, ref);
       }
       text += ref;
     }
@@ -152,7 +207,7 @@ export async function externalEdit(draft: Draft) {
     text: text + "\n",
     async read(result: string, cwd: string) {
       if (text === result) return;
-      const {text: value, fixed, changed} = links(clean(result), refs);
+      const {text: value, fixed, changed} = links(safeText(result), refs);
       fixed.push(...unchangedPastes(draft, text, value));
       const original = value.indexOf(text);
       const addedPath = ({start, end}: {start: number; end: number}) => {
@@ -173,7 +228,9 @@ export async function externalEdit(draft: Draft) {
           fixed.push({start, end: start, part: {type: "missing"}});
         }
       }
-      return choices(value, added, fixed);
+      return choices(added, (selected) =>
+        substitute(value, [...fixed, ...references(added, selected)]),
+      );
     },
   };
 }

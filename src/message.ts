@@ -11,6 +11,7 @@ import {
   parseSkillBlock,
   stripFrontmatter,
   type Theme,
+  VERSION,
 } from "@earendil-works/pi-coding-agent";
 import {
   type Draft,
@@ -29,20 +30,32 @@ const NOTES =
 const IMAGE = /\[Image (\d+)\]/gu;
 const RECEIPT = /\[composer:([a-f0-9-]{36})\]/gu;
 
-type Location = {path: string; occurrences: Set<number>};
+type Locations = Map<number, string>;
 
 function locations(text: string) {
   const boundary = text.lastIndexOf(HEADER);
   if (boundary < 0) return;
   const body = text.slice(0, boundary);
   if (!body.includes("[Image 1]")) return;
-  const entries: Location[] = [];
+  const entries: Locations[] = [];
   for (const line of text.slice(boundary + HEADER.length).split("\n")) {
     const match =
       /^Image (\d+)(?: \(occurrences? (\d+(?:,\d+)*)\))?: (.+)$/u.exec(line);
-    if (!match?.[3] || Number(match[1]) !== entries.length + 1) return;
-    const occurrences = new Set((match[2] ?? "1").split(",").map(Number));
-    entries.push({path: match[3], occurrences});
+    if (!match?.[3]) return;
+    const id = Number(match[1]);
+    if (id === entries.length + 1) entries.push(new Map());
+    const paths = entries[id - 1];
+    if (!paths || id !== entries.length) return;
+    for (const occurrence of (match[2] ?? "1").split(",").map(Number)) {
+      if (
+        !Number.isSafeInteger(occurrence) ||
+        occurrence < 1 ||
+        paths.has(occurrence)
+      ) {
+        return;
+      }
+      paths.set(occurrence, match[3]);
+    }
   }
   return {body, entries};
 }
@@ -137,30 +150,31 @@ export function recorded(text: string, images: readonly Picture[]): Draft {
 
 function restore(
   body: string,
-  entries: Location[],
+  entries: Locations[],
   images: readonly Picture[],
 ) {
   const complete = entries.length === images.length;
   const result: Part[] = [];
   const occurrences = new Map<number, number>();
   let at = 0;
-  const pictures = entries.map(({path}, i): Picture | {type: "missing"} => {
-    const picture = images[i];
-    return complete && picture?.data ? {...picture, path} : {type: "missing"};
-  });
   for (const match of body.matchAll(IMAGE)) {
     const id = Number(match[1]);
     const count = (occurrences.get(id) ?? 0) + 1;
     occurrences.set(id, count);
     const entry = entries[id - 1];
-    const picture = pictures[id - 1];
-    if (!picture || !entry?.occurrences.delete(count)) continue;
-    result.push(body.slice(at, match.index), picture);
+    const path = entry?.get(count);
+    if (!entry || !path) continue;
+    entry.delete(count);
+    const picture = images[id - 1];
+    result.push(
+      body.slice(at, match.index),
+      complete && picture?.data ? {...picture, path} : {type: "missing"},
+    );
     at = match.index + match[0].length;
   }
   result.push(body.slice(at));
   for (const entry of entries) {
-    if (entry.occurrences.size > 0) result.push(" ", {type: "missing"});
+    if (entry.size > 0) result.push(" ", {type: "missing"});
   }
   return join(result);
 }
@@ -169,29 +183,74 @@ function withPaths(draft: Draft, paths: string[]) {
   // A literal label can span text and several expanded pastes. Count it in
   // the final body, but mark only offsets that came from real references.
   let body = "";
-  const references = new Set<number>();
-  for (const {part, text} of numbered(draft)) {
+  const references = new Map<number, string>();
+  const positions: {count: number; paths: Map<string, number[]>}[] = [];
+  for (const {part, text, number} of numbered(draft)) {
     if (typeof part === "string") body += part;
     else if (part.type === "paste") body += part.text;
     else {
-      references.add(body.length);
+      const path = paths[references.size];
+      if (!path) throw new Error("Missing image path.");
+      references.set(body.length, path);
       body += text;
+      if (number > positions.length) {
+        positions.push({count: 0, paths: new Map()});
+      }
     }
   }
-  const positions = paths.map(() => ({count: 0, real: new Array<number>()}));
   for (const match of body.matchAll(IMAGE)) {
     const position = positions[Number(match[1]) - 1];
     if (!position) continue;
     position.count++;
-    if (references.has(match.index)) position.real.push(position.count);
+    const path = references.get(match.index);
+    if (!path) continue;
+    const real = position.paths.get(path) ?? [];
+    real.push(position.count);
+    position.paths.set(path, real);
   }
-  const lines = positions.map(({real}, i) => {
-    let which = "";
-    if (real.length > 1) which = ` (occurrences ${real.join(",")})`;
-    else if (real[0] !== 1) which = ` (occurrence ${real[0]})`;
-    return `Image ${i + 1}${which}: ${paths[i]}`;
-  });
+  const lines: string[] = [];
+  for (const [i, position] of positions.entries()) {
+    for (const [path, real] of position.paths) {
+      let which = "";
+      if (real.length > 1) which = ` (occurrences ${real.join(",")})`;
+      else if (real[0] !== 1 || position.paths.size > 1) {
+        which = ` (occurrence ${real[0]})`;
+      }
+      lines.push(`Image ${i + 1}${which}: ${path}`);
+    }
+  }
   return body.trim() + HEADER + lines.join("\n");
+}
+
+// [UNTIL] Pi exposes its interactive commands via getCommands(). Check this
+// list against setupEditorSubmitHandler when updating Pi.
+const BUILTINS = new Set(
+  `settings model tree thinking scoped-models export import share bug copy name
+  session changelog hotkeys fork clone trust login logout new compact resume
+  reload quit debug arminsayshi radius dementedelves`.split(/\s+/u),
+);
+
+function imageCommand(
+  text: string,
+  name: string,
+  available: ReturnType<ExtensionAPI["getCommands"]>,
+) {
+  // Extension dispatch splits on a literal space, templates on any whitespace.
+  const dispatch = text.slice(1).split(" ", 1)[0];
+  const command = available.find((entry) => entry.name === name);
+  if (
+    BUILTINS.has(name) ||
+    available.some(
+      (entry) =>
+        entry.source === "extension" &&
+        (entry.name === dispatch || entry.name === name),
+    ) ||
+    (!command && !name.includes("/") && VERSION !== "1.10.0")
+  ) {
+    throw new Error("Send images with a message, skill or prompt template.");
+  }
+  if (command?.source === "skill" && dispatch !== name) return;
+  return command;
 }
 
 // Pi expands skills after input, keeping the entire argument intact. Templates
@@ -205,13 +264,11 @@ async function promptDraft(
   if (text.startsWith("!")) {
     throw new Error("Shell commands cannot include images.");
   }
-  const name = /^\/([^\s/]+)(?:\s|$)/u.exec(text)?.[1];
+  const name = /^\/(\S+)/u.exec(text)?.[1];
   if (!name) return draft;
   const available = commands();
-  const command = available.find((entry) => entry.name === name);
-  if (!command || command.source === "extension") {
-    throw new Error("Send images with a message, skill or prompt template.");
-  }
+  const command = imageCommand(text, name, available);
+  if (!command) return draft;
   const first = draft[0];
   const prefix =
     typeof first === "string" ? /^\s*\/\S+\s+/u.exec(first)?.[0] : undefined;
@@ -264,8 +321,8 @@ async function expansion(text: string, commands: ExtensionAPI["getCommands"]) {
   const name = /^\/(\S+)/u.exec(text)?.[1];
   if (!name) return;
   const command = commands().find((c) => c.name === name);
-  if (command?.source === "skill") {
-    return text.replace(/^\/\S+ \s*/u, (prefix) => `${prefix.trimEnd()} `);
+  if (command?.source === "skill" && text.startsWith(`/${name} `)) {
+    return `/${name} ${text.slice(name.length + 2).trim()}`.trimEnd();
   }
   if (command?.source !== "prompt") return;
   const path = pathJoin(getPackageDir(), "dist/core/prompt-templates.js");
@@ -317,13 +374,23 @@ function packetRanges(text: string, packet: string) {
     start,
     end: start + packet.length,
   }));
-  const skill = /^\/skill:(\S+) /u.exec(packet);
+  const skill = /^\/skill:(\S+)(?: ([\s\S]+))?$/u.exec(packet);
   if (!skill) return ranges;
-  const args = packet.slice(skill[0].length);
-  for (const offset of packetOffsets(text, args)) {
-    const start = text.lastIndexOf(`<skill name="${skill[1]}"`, offset);
-    const end = offset + args.length;
-    if (start >= 0 && invocation(text.slice(start, end)) === packet) {
+  const opening = `<skill name="${skill[1]}" location="`;
+  const closing = "\n</skill>";
+  const suffix = skill[2] ? `\n\n${skill[2]}` : "";
+  // parseSkillBlock alone can backtrack across other messages to a later
+  // closing tag. Bound each candidate before asking Pi to parse it.
+  for (const match of text.matchAll(/(?:^|\n\n)(?=<skill name=")/gu)) {
+    const start = match.index + match[0].length;
+    if (!text.startsWith(opening, start)) continue;
+    const close = text.indexOf(closing, start);
+    if (close < 0 || !text.startsWith(suffix, close + closing.length)) continue;
+    const end = close + closing.length + suffix.length;
+    if (
+      (end === text.length || text.startsWith("\n\n", end)) &&
+      invocation(text.slice(start, end)) === packet
+    ) {
       ranges.push({start, end});
     }
   }
@@ -339,37 +406,52 @@ export class Submissions {
 
   constructor(private readonly commands: ExtensionAPI["getCommands"]) {}
 
+  // Reload replaces the extension, but not Pi's queues or their receipts.
+  adopt(previous: Submissions) {
+    for (const [id, item] of previous.pending) this.pending.set(id, item);
+    for (const id of previous.consumed) this.consumed.add(id);
+  }
+
   async prepare(draft: Draft) {
     const prompt = await promptDraft(draft, this.commands);
     const images: Picture[] = [];
+    const sources = new Map<number, Map<string | undefined, Promise<string>>>();
+    const paths: Promise<string>[] = [];
     for (const {part, number} of numbered(prompt)) {
-      if (
-        typeof part !== "string" &&
-        part.type === "image" &&
-        number > images.length
-      ) {
+      if (typeof part === "string" || part.type !== "image") continue;
+      let group = sources.get(number);
+      if (!group) {
         images.push(part);
+        group = new Map();
+        sources.set(number, group);
+      }
+      const path = group.get(part.path) ?? this.sourcePath(part);
+      group.set(part.path, path);
+      paths.push(path);
+    }
+    return {text: withPaths(prompt, await Promise.all(paths)), draft, images};
+  }
+
+  private async sourcePath(image: Picture) {
+    const path = await imagePath(image);
+    if (/\p{Cc}/u.test(path)) {
+      throw new Error("An image path contains a control character.");
+    }
+    // Even a restored compaction batch can refer to earlier contents at any source path.
+    for (const other of this.pending.values()) {
+      if (
+        other.draft.some(
+          (p) =>
+            typeof p !== "string" &&
+            p.type === "image" &&
+            p.path === path &&
+            p.data !== image.data,
+        )
+      ) {
+        return imagePath({...image, path: undefined});
       }
     }
-    const paths = await Promise.all(images.map(imagePath));
-    for (const [i, path] of paths.entries()) {
-      if (/\p{Cc}/u.test(path)) {
-        throw new Error("An image path contains a control character.");
-      }
-      const image = images[i];
-      if (!image) continue;
-      // An earlier submission may still refer to this file's previous contents.
-      for (const other of this.pending.values()) {
-        if (
-          other.mode !== "recovery" &&
-          other.images.some((p) => p.path === path && p.data !== image.data)
-        ) {
-          paths[i] = await imagePath({...image, path: undefined});
-          break;
-        }
-      }
-    }
-    return {text: withPaths(prompt, paths), draft, images};
+    return path;
   }
 
   submit<T>(prepared: Prepared, busy: boolean, send: (raw: string) => T) {
@@ -387,10 +469,11 @@ export class Submissions {
     return this.direct.run(id, send, raw);
   }
 
-  // Ctrl+Up includes interactive input while it waits in Pi's queue.
+  // Directory history includes interactive input while it waits in Pi's queue.
   queued() {
-    return [...this.pending.values()].flatMap(({draft, time, images, mode}) => {
-      if (mode !== "steer" && mode !== "followUp") return [];
+    return [...this.pending.values()].flatMap((item) => {
+      if (!inQueue(item) && !(item.mode === "waiting" && item.held)) return [];
+      const {draft, time, images} = item;
       const parts = draft.map((part) =>
         typeof part !== "string" && part.type === "paste" ? part.text : part,
       );
@@ -398,13 +481,13 @@ export class Submissions {
     });
   }
 
-  // Pi has no preflight failure event. A subsequent idle input supersedes
-  // the last attempted send, not inputs Pi hasn't processed yet.
+  // Pi has no preflight failure event. Idle input supersedes a direct attempt,
+  // but a compaction flush can emit several idle inputs before message_start.
   release(scope: "idle" | "settled") {
     for (const [id, item] of this.pending) {
       if (
         item.mode === "waiting" ||
-        (scope === "idle" && item.mode !== "idle")
+        (scope === "idle" && (item.mode !== "idle" || item.held))
       ) {
         continue;
       }
@@ -548,7 +631,10 @@ export class Submissions {
     const longestFirst = [...packets]
       .filter(
         ([packet, items]) =>
-          packet !== "" && items.some(([, item]) => item.raw !== item.text),
+          packet !== "" &&
+          (packet.startsWith("/skill:") ||
+            packet.includes('<skill name="') ||
+            items.some(([, item]) => item.raw !== item.text)),
       )
       .toSorted(([a], [b]) => b.length - a.length);
     for (const [packet, items] of longestFirst) {

@@ -17,7 +17,7 @@ current line.
 **Layout example** (standard symbols):
 
 ```text
-── Working… ─────────────── paste again to expand ─ ↶ ─ ↧ ──
+── Working… ─────────── paste again to expand ─ ↶ ─ ↧ ─ ◴ ──
 Compare [Image 1] with [Image 2].
 Here is the failing run: [paste #1 +42 lines]
 ──────────────────────────────────────────────── ↓ Latest ──
@@ -44,34 +44,38 @@ Here is the failing run: [paste #1 +42 lines]
    transcript. Esc returns to editing without stopping the agent, retrieving
    queued input or sending the draft.
 3. **While writing:** Preserve Pi's editing, commands, external editor and
-   configured keys. Shortcuts below describe the reference setup.
+   configured keys. The
+   [shortcut reference](../../README.md#shortcuts-and-commands) lists Composer's
+   defaults and optional bindings. Defer to Pi and other extensions when keys
+   overlap.
 
-### Top-right actions · Stash, restore and Undo
+### Top-right actions
 
-Place a lone action four cells from the right edge. When both actions appear,
-keep Stash or Restore on the right and add Undo four cells to its left. Each has
-a target that includes the blank cell on either side of its icon.
+Keep History four cells from the right edge, even in an empty draft. Add Stash
+or Restore, Undo and Review attachments to its left as they become available.
+Each target includes the blank cell on either side of its icon.
 
 ```text
-Writing with edits      ───────── ↶ ─ ↧ ──
-Draft just stashed      ───────── ↶ ─ ↥ ──
-Cleared                 ───────────── ↶ ──
-Cleared with a stash    ───────── ↶ ─ ↥ ──
+Empty                   ───────────────── ◴ ──
+Writing with edits      ───────── ↶ ─ ↧ ─ ◴ ──
+Possible image paths    ───── ▧ ─ ↶ ─ ↧ ─ ◴ ──
+Draft just stashed      ───────── ↶ ─ ↥ ─ ◴ ──
+Cleared                 ───────────── ↶ ─ ◴ ──
 ```
 
-- **Glyphs:** Default to `↧` `↥` `↶`. Only with `PI_NERD_FONTS=1`, use the
-  preferred tray down, tray up and undo icons (`U+F0120`, `U+F011D`, `U+F054C`).
-  Pi 1.10 can't report the active font. Don't guess from the terminal name.
-- **Color:** Use the theme's muted color for Stash and accent for Restore and
-  Undo. The icon shape must distinguish actions without color.
-- **Hover, when supported:** Highlight just the three target cells. Show
-  `Stash draft`, `Restore draft`, `Append stashed draft` or `Undo` to the left
-  of the controls. Use `Undo clear` when the next Undo restores a cleared draft.
-  The label temporarily replaces any paste hint. Omit it if it won't fit. Moving
-  the pointer shouldn't end the repeat-paste offer.
+- **Glyphs:** Use Nerd Font icons only with `PI_NERD_FONTS=1`. Pi 1.10 can't
+  report the active font. Don't guess from the terminal name.
+- **Color:** Mute History and Stash. Accent Restore, Undo and Review
+  attachments. The icon shape must distinguish actions without color.
+- **Hover, when supported:** Highlight just the three target cells. Show the
+  action's name to the left of the controls. Use `Append stashed draft` for
+  Restore in a nonempty draft and `Undo clear` after clearing a draft. The label
+  temporarily replaces any paste hint. Omit it if it won't fit. Moving the
+  pointer shouldn't end the repeat-paste offer.
 
 - **Stash:** With a nonempty draft and no stash, set the whole draft aside in
-  memory for this session. Keep the cursor, collapsed pastes and images.
+  memory for this session, including across `/reload`. Keep the cursor,
+  collapsed pastes and images. Don't carry the stash to another session.
 - **Restore:** While a draft is stashed, the same button restores it. Return to
   the saved cursor in an empty editor. Otherwise append a new paragraph at the
   end without moving the current cursor. Consume the stash only on success. One
@@ -121,14 +125,16 @@ Composer embeds images only. For other file types, keep the path as text.
 
 | Input                                  | Result                                                      |
 | -------------------------------------- | ----------------------------------------------------------- |
-| `Alt+V`                                | Accept clipboard pixels or copied files.                    |
+| Pi's `app.clipboard.pasteImage`        | Accept clipboard pixels or copied files.                    |
 | Paste or drop of local paths only      | Attach supported images in order. Keep other paths as text. |
 | Typed path, URL, prose, log or command | Keep the input literal.                                     |
 | Typed or pasted `[Image 1]`            | Keep the label literal. It attaches nothing.                |
 
-Accept batches and paths with spaces. After converting a batch of paths, **one
-Undo** restores the exact text of the entire paste, including paths that became
-images.
+Accept batches and paths with spaces. Automatically attach up to six distinct
+image paths and 50 MiB per batch. For larger drops, keep the paths as text,
+cancel any waiting Enter and offer review. Limit a confirmed selection to 50
+MiB. After converting a batch of paths, **one Undo** restores the original text
+of the paste, including paths that became images.
 
 ### External editing
 
@@ -145,10 +151,12 @@ One Undo reverses the entire edit. Never submit on return.
 
 When returning from an external editor, review newly added local image paths.
 Restore known attachments automatically and leave unchanged literal paths alone.
-For paths inside pasted prose, offer `Review attachments` without taking focus.
-Click the offer or press `Alt+A` when available. Keep the paste literal unless
-the user accepts the offer and confirms a choice. One checklist row controls all
-mentions of the same path.
+Show the review button for likely image paths without reading their files or
+taking focus. Click it or use the configured shortcut to scan the current draft,
+including collapsed pastes. If no local images match, say so. One checklist row
+controls all mentions of a path. Read full images only for the focused preview
+and confirmed selections. Reject files that changed during review. Keep the
+review open on error so the user can revise the selection.
 
 - **Layout:** Show a scrollable checklist beside one large preview. Stack them
   in narrow terminals. Keep `Select all` above `Deselect all`, both fixed above
@@ -179,8 +187,8 @@ Paste in Composer       Compare [Image 1] with this.
 Each image becomes a bare path to a private temporary copy of its captured
 pixels. Ordinary Paste restores those images inline, even in another local
 session. Only Composer's copy paths have this meaning inside prose. Show a
-missing chip if a copy disappeared or changed. One Undo removes the entire
-pasted selection.
+missing chip if a copy disappeared or changed. Undo restores the literal text in
+that case. For intact copies, one Undo removes the entire pasted selection.
 
 ### Edit and preview
 
@@ -244,9 +252,9 @@ If the message should contain an image but Composer can't recover it reliably:
 
 ### Send both pixels and a path
 
-Send **one image block and one path per distinct image**, in order of first
-reference. Repeated references use the same number. Preserve which occurrences
-are real references even when literal labels appear alongside them.
+Send **one image block per distinct image**, in order of first reference.
+Repeated references share a number. List each distinct matching source path once
+and preserve which reference used which path, even alongside literal labels.
 
 ```text
 [Image 1] ──┬── Image block ──▶ Pixels for a vision model
@@ -258,9 +266,11 @@ An agent may have the path but no access to the parent conversation.
 - **Matching original file:** Reuse its path only if it still contains the
   attached image.
 - **Temporary files:** When a stable copy is needed or no matching source
-  remains, reuse one private snapshot per distinct image under
-  `/tmp/pi-composer/images/<uid>/` on Unix. Leave cleanup to the OS. Recall must
-  still work after the file disappears.
+  remains, reuse one private snapshot per distinct image in
+  `pi-composer/images/` under the user's private system temp directory. On
+  shared Unix temp storage, use `/tmp/pi-composer-<uid>/images/` so one user
+  cannot lock others out. Leave cleanup to the OS. Recall must still work after
+  the file disappears.
 
 **Skills and templates:** Allow images with `/skill:name` and file-based prompt
 templates that have one `$@` or `$ARGUMENTS` slot and don't invoke another
@@ -292,19 +302,19 @@ Never send a second message to the model just to show a preview.
 
 ## Return to a message · Queue, history and branches
 
-| Action                  | Result                                                  |
-| ----------------------- | ------------------------------------------------------- |
-| `Alt+↑`                 | Retrieve queued input while work continues.             |
-| `Esc` during generation | Stop work and retrieve queued input.                    |
-| `↑` / `↓`               | Keep Pi's cursor movement and session history.          |
-| `Ctrl+↑` / `Ctrl+↓`     | Cycle messages from the same working directory.         |
-| `Alt+H`                 | Search Project or All without changing the draft.       |
-| `/tree`                 | Navigate with Pi and edit the selected user message.    |
-| `/fork`                 | Start a branch with the selected message ready to edit. |
+| Action                                | Result                                                  |
+| ------------------------------------- | ------------------------------------------------------- |
+| `Alt+↑`                               | Retrieve queued input while work continues.             |
+| `Esc` during generation               | Stop work and retrieve queued input.                    |
+| `↑` / `↓`                             | Keep Pi's cursor movement and session history.          |
+| `Alt+Shift+↑/↓`                       | Cycle messages from the same working directory.         |
+| `/composer-history` or History button | Search Project or All.                                  |
+| `/tree`                               | Navigate with Pi and edit the selected user message.    |
+| `/fork`                               | Start a branch with the selected message ready to edit. |
 
-The demo and reference setup use `Ctrl+Shift+↑/↓` for Pi's prompt jumps. Stock
-fullscreen Pi 1.10 also binds `Ctrl+↑/↓` to those jumps. Respect the configured
-bindings. Don't intercept Pi's jumps to cycle messages.
+Fullscreen Pi uses `Ctrl+↑/↓` to scroll between prompts. Presentable takes
+`Ctrl+Alt+↑/↓` for jumps between requests and final replies before the editor
+sees those keys. Keep directory cycling distinct from both.
 
 ### Restore the editable message
 
@@ -314,13 +324,17 @@ notes. Never use a preview or a matching caption as proof of image identity.
 
 - **Queue:** Preserve Pi's native queue retrieval and interruption behavior.
   Restore each message Pi returns with its original attachments. Leave delivery
-  decisions to Pi. If an extension rewrites the text but leaves the generated
-  path list, mark the unresolved attachments as missing. Don't try to reverse
-  arbitrary extension transformations.
-- **`Ctrl+↑` / `Ctrl+↓`:** Match `prompt-recall`. Start anywhere in the draft.
-  Use the exact working directory across sessions, not the whole checkout.
-  Include input waiting in this session's queue. Put the cursor at the end of
-  each recalled prompt. Stop at the oldest prompt without wrapping.
+  decisions to Pi. Start a new Undo history at the combined draft. Pi has
+  emptied the queue and there is no Redo. If an extension rewrites the text but
+  leaves the generated path list, mark the unresolved attachments as missing.
+  Don't try to reverse arbitrary extension transformations.
+- **Directory cycling:** Start anywhere in the draft. Use the exact working
+  directory across sessions, not the whole checkout. Include input waiting in
+  this session's queue. Put the cursor at the end of each recalled prompt. Stop
+  at the oldest prompt without wrapping.
+- **Recent input:** Keep up to 20 distinct unrecorded submissions and commands
+  in memory. Include them on `↑` so a later send doesn't replace a failed draft.
+  Keep shell and extension commands out of cross-session history.
 - **Both kinds of cycling:** Editing a result ends cycling. Moving past the
   newest entry restores the original draft, including the cursor, collapsed
   pastes and images.
@@ -332,7 +346,7 @@ notes. Never use a preview or a matching caption as proof of image identity.
 
 ## Search and reuse · Project and global recall
 
-### `Alt+H` · Find a message
+### Find a message
 
 Pi's `/tree` already searches the current session and lets people copy prompts
 and replies. Use Composer to find and reuse **user messages across sessions**.
@@ -500,8 +514,9 @@ reopened, at 54, 80 and 130+ columns in light and dark themes.
 ### 5. Reuse a message with a draft in progress
 
 - **Cycle:** Send A, B, A in one directory and C in a subfolder. From the first
-  directory, `Ctrl+↑` gives A, B, then stays on B. `Ctrl+↓` twice returns to the
-  original draft. Repeat after reopening with a template and an image.
+  directory, `Alt+Shift+↑` gives A, B, then stays on B. `Alt+Shift+↓` twice
+  returns to the original draft. Repeat after reopening with a template and an
+  image.
 - **Search:** From a subfolder, Project includes the rest of the checkout but
   excludes sibling worktrees. All includes both.
 - **Preview:** Find a match deep in a long prompt. Scroll to an image, then

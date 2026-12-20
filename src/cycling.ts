@@ -17,21 +17,12 @@ export class Cycling {
   private index = -1;
   readonly directory: boolean;
 
-  constructor(
-    history: History,
-    snapshot: Snapshot,
-    directory: boolean,
-    retry?: Snapshot,
-  ) {
+  constructor(history: History, snapshot: Snapshot, directory: boolean) {
     this.original = snapshot;
     this.directory = directory;
-    if (directory) {
-      this.entries = directoryPrompts(history, this.scan.signal);
-    } else {
-      const entries: Pick<Prompt, "load">[] = history.branch();
-      if (retry) entries.unshift({load: () => Promise.resolve(retry.draft)});
-      this.entries = Promise.resolve(entries);
-    }
+    this.entries = directory
+      ? directoryPrompts(history, this.scan.signal)
+      : Promise.resolve(history.branch());
   }
 
   stop() {

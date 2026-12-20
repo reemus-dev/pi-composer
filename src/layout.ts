@@ -51,7 +51,6 @@ function paint(stop: Stop, active: boolean, selected: boolean, theme: Theme) {
 
 export class Layout {
   private readonly rows: Stop[][] = [];
-  readonly structured: boolean;
 
   constructor(
     readonly draft: Draft,
@@ -123,9 +122,6 @@ export class Layout {
       }
     }
     finish(size(draft));
-    this.structured =
-      this.height > 1 ||
-      draft.some((part) => typeof part !== "string" || /[\t\r]/u.test(part));
   }
 
   labelOffset(row: number) {

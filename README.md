@@ -11,41 +11,94 @@ reuse messages.**
 
 - Keep large pastes compact. Paste the same text again to expand it in place.
 - Click near the edge of a long draft to reveal the lines beyond it.
-- Set a draft aside, ask a side question and restore the draft with a click.
-- Click Undo to reverse an edit or recover a draft cleared with `Ctrl+C`.
+- Stash a draft for this session and restore it with a click.
+- Undo an edit or recover a cleared draft.
 - Edit the full text in your external editor without losing attachments.
 - Keep Pi's theme, familiar shortcuts and autocomplete.
 
 ### Image attachments
 
-- Paste screenshots, drop files or paste a list of image paths.
-- Choose which paths in pasted text or external edits become attachments.
+- Paste screenshots, drop files or paste a list of image paths to attach them.
+- Keep paths in prose as text. Open **Review attachments** to preview and choose
+  images from the whole draft, including collapsed pastes.
+- Return from an external editor to the same checklist for new image paths.
+  Existing attachments return automatically.
 - Preview an image by clicking its inline label or moving the cursor onto it.
 - Copy text and images together from History or a selection in fullscreen Pi.
   Composer makes temporary copies so you can paste into another local session.
-- Refer to an image several times. Send it and its local path only once.
+- Refer to an image several times. Send it once and keep distinct file paths.
 - See which images are missing and fix them before sending.
 
 ### Message history and recall
 
-- Browse the current session or cycle through prompts from the same working
-  directory across sessions.
-- Search your project or all projects with `Alt+H`, including earlier branches.
+- Recall messages and commands from this session.
+- Cycle through prompts from the same directory across sessions.
+- Search your project or all projects, including earlier branches.
 - See repeated prompts once per directory. Different screenshots with the same
   caption stay separate.
-- Recall saved skill and template commands with their original arguments, quotes
-  and spacing.
+- Recall skills and templates sent with Composer, including quotes and spacing.
 - Preview matches and attachments without disturbing your draft.
 - Load, append, replace or copy a message without sending it.
 
 ### Message recovery
 
+- Recover recent failed submissions, including their images.
 - Retrieve queued messages with their images, whether you interrupt the agent or
   let it continue.
-- Keep attachments when you return to a message with `/tree` or `/fork`.
+- Keep attachments when you revisit a message or fork a session.
 - Recover saved images even if the original files changed or disappeared.
 
 ### Integration
 
 - Use Composer on its own or with Pi Presentable.
-- Replace `pi-paster` and the message history features of `prompt-recall`.
+- Use Composer instead of `pi-paster` and `prompt-recall`. Disable both to avoid
+  editor and shortcut conflicts.
+
+## Shortcuts and commands
+
+| Action                            | Top-right button | Default shortcut | Slash command       |
+| --------------------------------- | ---------------- | ---------------- | ------------------- |
+| Stash or restore a draft          | `↧` / `↥`        | —                | —                   |
+| Review attachments                | `▧`              | —                | —                   |
+| Search History                    | `◴`              | —                | `/composer-history` |
+| Cycle prompts from this directory | —                | `Alt+Shift+↑/↓`  | —                   |
+
+History is always available. The review button appears when the draft contains
+what looks like an image path.
+
+### Customize shortcuts
+
+Add the bindings you want to `~/.pi/agent/keybindings.json`, then run `/reload`.
+Pi and other extensions take priority. Use `[]` to disable a shortcut.
+
+This example uses `Ctrl+↑/↓` for directory history and keeps `Ctrl+Shift+↑/↓`
+for scrolling between prompts in fullscreen Pi:
+
+```json
+{
+  "composer.stash": "alt+s",
+  "composer.review": "alt+j",
+  "composer.history": "alt+h",
+  "composer.previousPrompt": "ctrl+up",
+  "composer.nextPrompt": "ctrl+down",
+  "tui.altScreen.previousPrompt": "ctrl+shift+up",
+  "tui.altScreen.nextPrompt": "ctrl+shift+down"
+}
+```
+
+For clipboard images and copied files, Composer uses Pi's
+`app.clipboard.pasteImage` binding (`Ctrl+V` by default on macOS).
+
+### History and attachment review
+
+| Shortcut        | History                        | Review attachments                           |
+| --------------- | ------------------------------ | -------------------------------------------- |
+| `↑` / `↓`       | Browse matches                 | Browse images and bulk actions               |
+| `Home` / `End`  | —                              | Jump to the top or bottom                    |
+| `Space`         | —                              | Toggle an image or select/deselect all       |
+| `Enter`         | Load or append the message     | Attach checked images without sending        |
+| `Esc`           | Close History                  | Press twice to keep all listed paths as text |
+| `Tab`           | Switch between Project and All | —                                            |
+| `PgUp` / `PgDn` | Scroll the preview             | —                                            |
+| `Ctrl+R`        | Replace the draft              | —                                            |
+| `Ctrl+X`        | Copy the selection or message  | —                                            |

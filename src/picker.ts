@@ -78,6 +78,7 @@ export class Picker {
   private notice = "";
   private timer?: ReturnType<typeof setTimeout>;
   private targets: Target[] = [];
+  private results?: {y: number; height: number; width: number};
   private panel = {x: 0, y: 0, height: 0};
   private wrapped?: {width: number; layout: Layout};
   surface?: Surface;
@@ -262,10 +263,7 @@ export class Picker {
   handleInput(data: string) {
     const step = Math.max(1, Math.ceil(this.panel.height / 2));
     if (this.keys.matches(data, "app.message.copy")) this.apply("copy");
-    else if (
-      this.keys.matches(data, "tui.select.cancel") ||
-      matchesKey(data, "alt+h")
-    ) {
+    else if (this.keys.matches(data, "tui.select.cancel")) {
       this.done();
     } else if (this.keys.matches(data, "tui.input.tab")) {
       void this.search(!this.all);
@@ -299,14 +297,22 @@ export class Picker {
         .find((t) => t.row === y && x >= t.left && x < t.right)
         ?.run();
     }
-    const panel = this.panel;
-    if (
-      event.type === "wheel" &&
-      x >= panel.x &&
-      y >= panel.y &&
-      y < panel.y + panel.height
-    ) {
-      this.pan(event.wheelDelta ?? 0);
+    if (event.type === "wheel") {
+      const {panel, results} = this;
+      const delta = event.wheelDelta ?? 0;
+      if (x >= panel.x && y >= panel.y && y < panel.y + panel.height) {
+        this.pan(delta);
+      } else if (
+        results &&
+        x >= 0 &&
+        x < results.width &&
+        y >= results.y &&
+        y < results.y + results.height
+      ) {
+        this.move(
+          Math.max(0, Math.min(this.hits.length - 1, this.index + delta)),
+        );
+      }
     }
     return {handled: true};
   }
@@ -582,6 +588,7 @@ export class Picker {
     const start = lines.length;
     const body = height - start - (rules ? 2 : 1);
     const hit = this.hits[this.index];
+    this.results = undefined;
     this.panel.height = 0;
     if (hit) lines.push(...this.body(hit, width, body, lines.length));
     else {
@@ -617,6 +624,7 @@ export class Picker {
       0,
       Math.min(this.index - Math.floor(size / 2), this.hits.length - size),
     );
+    this.results = {y: row, height: size, width: split ? listWidth + 1 : width};
     const list: string[] = [];
     for (let i = 0; i < size; i++) {
       const entry = this.hits[first + i];

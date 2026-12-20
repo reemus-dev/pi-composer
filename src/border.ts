@@ -2,12 +2,18 @@ import type {CustomEditor, Theme} from "@earendil-works/pi-coding-agent";
 import {visibleWidth} from "@earendil-works/pi-tui";
 import type {Editing} from "./editing.js";
 
-type Action = "stash" | "restore" | "undo" | "review";
+export type Action = "history" | "stash" | "restore" | "undo" | "review";
 type Indicator = Parameters<CustomEditor["setWorkingStatusIndicator"]>[0];
 const icons =
   process.env.PI_NERD_FONTS === "1"
-    ? {stash: "\u{F0120}", restore: "\u{F011D}", undo: "\u{F054C}"}
-    : {stash: "↧", restore: "↥", undo: "↶"};
+    ? {
+        history: "\uF1DA",
+        stash: "\u{F0120}",
+        restore: "\u{F011D}",
+        undo: "\u{F054C}",
+        review: "\uF0C6",
+      }
+    : {history: "◴", stash: "↧", restore: "↥", undo: "↶", review: "▧"};
 
 function hint(editing: Editing, hover?: Action) {
   switch (hover) {
@@ -19,8 +25,10 @@ function hint(editing: Editing, hover?: Action) {
         : "Restore draft";
     case "undo":
       return editing.cleared ? "Undo clear" : "Undo";
+    case "history":
+      return "Search History";
     case "review":
-      return "";
+      return "Review attachments";
     case undefined:
       return editing.canExpand ? "paste again to expand" : "";
   }
@@ -41,7 +49,7 @@ export class Border {
     editing: Editing,
     theme: Theme,
     rule: (s: string) => string,
-    review = "",
+    review: boolean,
   ) {
     this.buttons.clear();
     const line = (n: number) => rule("─".repeat(Math.max(0, n)));
@@ -54,16 +62,18 @@ export class Border {
       const start = width - visibleWidth(right) - gap - cells;
       if (start < 1) return;
       for (let i = 0; i < cells; i++) this.buttons.set(start + i, action);
-      const fg = theme.fg(action === "stash" ? "muted" : "accent", ` ${icon} `);
+      const quiet = action === "stash" || action === "history";
+      const fg = theme.fg(quiet ? "muted" : "accent", ` ${icon} `);
       right =
         (this.hover === action ? theme.bg("selectedBg", fg) : fg) +
         line(gap) +
         right;
     };
+    button("history", icons.history);
     if (editing.current.stash) button("restore", icons.restore);
     else if (editing.current.draft.length > 0) button("stash", icons.stash);
     if (editing.canUndo) button("undo", icons.undo);
-    if (review) button("review", review);
+    if (review) button("review", icons.review);
 
     const available = width - visibleWidth(right);
     const center = hidden > 0 && middle + visibleWidth(overflow) < available;

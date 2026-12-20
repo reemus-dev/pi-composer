@@ -429,8 +429,58 @@ async function* files(
   }
 }
 
+type Recent = {draft: Draft; prompt: Prompt; command: boolean};
+
 export class History {
   private readonly saved = new Map<string, Saved>();
+  readonly recent: Recent[] = [];
+
+  // Pi reports submitted input before authentication, but not a failed preflight.
+  // Retain only a short, session-local history outside the recorded branch.
+  remember(draft: Draft, command: boolean) {
+    const session = {
+      id: this.ctx.sessionManager.getSessionId(),
+      cwd: this.ctx.cwd,
+      project: basename(this.ctx.cwd),
+    };
+    const parts = draft.map((part) =>
+      typeof part !== "string" && part.type === "paste" ? part.text : part,
+    );
+    const images = new Set(
+      parts.flatMap((part) =>
+        typeof part !== "string" && part.type === "image" ? [part.data] : [],
+      ),
+    );
+    const item = prompt(
+      session,
+      "",
+      {
+        draft: joinDraft(parts),
+        time: Date.now(),
+        images: images.size,
+      },
+      ready(draft),
+    );
+    const duplicate = this.recent.findIndex(
+      (entry) => entry.prompt.key === item.key,
+    );
+    if (duplicate >= 0) this.recent.splice(duplicate, 1);
+    this.recent.unshift({draft, prompt: item, command});
+    if (this.recent.length > 20) this.recent.pop();
+  }
+
+  recorded(delivered: Draft) {
+    const text = delivered.every((part) => typeof part === "string")
+      ? delivered.join("").trim()
+      : undefined;
+    const index = this.recent.findIndex(
+      ({draft, command, prompt: item}) =>
+        !command &&
+        (draft === delivered ||
+          (item.images === 0 && item.text.trim() === text)),
+    );
+    if (index !== -1) this.recent.splice(index, 1);
+  }
 
   constructor(
     private readonly ctx: ExtensionContext,
@@ -463,11 +513,19 @@ export class History {
       .getBranch()
       .toReversed()
       .flatMap((entry) => this.live(entry) ?? []);
-    return newest(new Map(), branch);
+    const recent = this.recent.map((entry) => entry.prompt);
+    return newest(new Map(), [...recent, ...branch]).toSorted(
+      (a, b) => b.time - a.time,
+    );
   }
 
   async *list(scope: Scope, signal: AbortSignal): AsyncIterable<Prompt[]> {
     if (signal.aborted) return;
+    if (scope === "directory") {
+      yield this.recent.flatMap((entry) =>
+        entry.command ? [] : [entry.prompt],
+      );
+    }
     const all = scope === "all";
     const manager = this.ctx.sessionManager;
     const root = await checkout(this.ctx.cwd);

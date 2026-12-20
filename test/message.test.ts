@@ -137,9 +137,29 @@ await test("distinct pixels are sent once while real references survive split li
     " then ",
     second,
     " [Image 1] ",
-    first,
+    same,
   ]);
   assert.deepEqual(queue.retrieve(result.text, []), draft);
+});
+
+await test("later idle inputs in a compaction flush precede delivery of the first prompt", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "order-"));
+  const image = await file(dir.path, "a.png");
+  const queue = new Submissions(() => []);
+  const draft = ["Check ", image];
+  const text = queue.submit(await queue.prepare(draft), true, (raw) => raw);
+  assert.deepEqual(
+    queue.queued().map((item) => item.draft),
+    [draft],
+  );
+  const first = queue.input({type: "input", source: "interactive", text});
+  assert.ok(first?.action === "transform");
+  queue.input({type: "input", source: "interactive", text: "next"});
+  assert.deepEqual(
+    queue.delivered(`${first.text}\n\n[Image omitted: unsupported image]`, 0),
+    {draft, omitted: true},
+  );
+  assert.equal(queue.queued().length, 0);
 });
 
 await test("a failed compaction batch restores each attachment once and never resends a processed receipt", async () => {
@@ -221,8 +241,68 @@ await test("external editing preserves a paste and captured image, not a literal
     [next.path],
   );
   const kept = ["edited ", image, ` literal ${image.path}\n`, paste, image];
-  assert.deepEqual(result.apply(new Set()), [...kept, ` and ${next.path}`]);
-  assert.deepEqual(result.apply(new Set([0])), [...kept, " and ", next]);
+  assert.deepEqual(await result.apply(new Set()), [
+    ...kept,
+    ` and ${next.path}`,
+  ]);
+  assert.deepEqual(await result.apply(new Set([0])), [...kept, " and ", next]);
+});
+
+await test("external edits distinguish two sources of one image from Markdown examples and replacements", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "links-"));
+  const first = await file(dir.path, "first.png");
+  const second = await file(dir.path, "second.png");
+  const replacement = await file(dir.path, "new image.png");
+  const edit = await externalEdit(["\t", first, " vs ", second]);
+  const examples =
+    "\nExample: ![Image 1](https://example.org/a.png) or ![Image 1]";
+  const body = edit.text.trimEnd();
+  const result = await edit.read(body + examples, dir.path);
+  assert.ok(result);
+  assert.deepEqual(result.literal(), ["\t", first, " vs ", second, examples]);
+  const changed = await edit.read(
+    body.replace(second.path, replacement.path),
+    dir.path,
+  );
+  assert.ok(changed);
+  assert.deepEqual(changed.literal(), ["\t", first, ` vs ${replacement.path}`]);
+  assert.deepEqual(await changed.apply(new Set([0])), [
+    "\t",
+    first,
+    " vs ",
+    replacement,
+  ]);
+});
+
+await test("queued text-only skills restore exact invocations without consuming adjacent messages or quotes", async () => {
+  const queue = new Submissions(() => [
+    {
+      name: "skill:inspect",
+      source: "skill",
+      sourceInfo: {
+        path: "/skill.md",
+        source: "local",
+        origin: "top-level",
+        scope: "user",
+      },
+    },
+  ]);
+  const block =
+    '<skill name="inspect" location="/skill.md">\nInspect\n</skill>';
+  const quote = `quoted ${block}\n\nargs`;
+  const commands = ["/skill:inspect", "next", quote, "/skill:inspect args"];
+  for (const text of commands) {
+    await queue.remember({
+      type: "input",
+      source: "interactive",
+      streamingBehavior: "steer",
+      text,
+    });
+  }
+  assert.deepEqual(
+    queue.retrieve(`${block}\n\nnext\n\n${quote}\n\n${block}\n\nargs`, []),
+    [commands.join("\n\n")],
+  );
 });
 
 await test("skills round-trip through Pi expansion and templates keep image paths out of arguments", async () => {
@@ -254,6 +334,16 @@ await test("skills round-trip through Pi expansion and templates keep image path
   ]);
   assert.deepEqual(recorded(expanded, [png]), draft);
   await writeFile(path, "Review $ARGUMENTS please");
+  const invocation = '/review "two words"   here';
+  await queue.remember({
+    type: "input",
+    source: "interactive",
+    streamingBehavior: "steer",
+    text: invocation,
+  });
+  assert.deepEqual(queue.retrieve("Review two words here please", []), [
+    invocation,
+  ]);
   const template = ["/review Check ", image];
   const message = await submit(queue, template);
   assert.deepEqual(recorded(message, [png]), [

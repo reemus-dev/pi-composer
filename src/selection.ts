@@ -34,7 +34,6 @@ function expand(layout: Layout, cell: Range, clicks: number): Range {
   return {start, end: text[end - 1] === "\r" ? end - 1 : end};
 }
 
-// Leave simple single-line drafts to Pi's native selection.
 export class Selection {
   private drag?: {
     surface: Surface;
@@ -53,7 +52,7 @@ export class Selection {
   }
 
   update(draft: Surface, preview?: Surface) {
-    this.draft = draft.layout.structured ? draft : undefined;
+    this.draft = draft;
     this.preview = preview;
     const layout = this.drag?.surface.layout;
     if (layout !== draft.layout && layout !== preview?.layout) {

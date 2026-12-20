@@ -1,10 +1,9 @@
 import {hash, randomUUID} from "node:crypto";
-import {constants} from "node:fs";
+import {constants, lstatSync, type Stats} from "node:fs";
 import {
   lstat,
   mkdir,
   open,
-  readFile,
   rename,
   stat,
   unlink,
@@ -15,14 +14,37 @@ import {dirname, isAbsolute, join, sep} from "node:path";
 import type {Picture} from "./draft.js";
 import {escapePattern} from "./text.js";
 
+export const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 const UID = process.getuid?.();
-const TEMP = UID === undefined ? tmpdir() : "/tmp";
-const ROOT = join(TEMP, "pi-composer");
-const IMAGES = join(ROOT, "images");
-const DIRECTORY = join(IMAGES, String(UID ?? "local"));
+const TEMP = tmpdir();
+const OLD_TEMP = UID === undefined ? TEMP : "/tmp";
+const SHARED_ROOT = join(OLD_TEMP, `pi-composer-${UID ?? "local"}`);
+const OLD_ROOT = join(OLD_TEMP, "pi-composer");
+const OLD_IMAGES = join(OLD_ROOT, "images");
+const OLD_DIRECTORY = join(OLD_IMAGES, String(UID ?? "local"));
 
-const PREFIX = escapePattern(join(DIRECTORY, "copy-"));
-const LEGACY = `${escapePattern(join(TEMP, "pi-composer-"))}[a-zA-Z0-9]{6}[/\\\\]copy-`;
+function privateToUser(info: Stats) {
+  return UID === undefined || (info.uid === UID && (info.mode & 0o077) === 0);
+}
+
+function storageRoot() {
+  try {
+    const info = lstatSync(TEMP);
+    if (isAbsolute(TEMP) && info.isDirectory() && privateToUser(info)) {
+      return join(TEMP, "pi-composer");
+    }
+  } catch {
+    // An unavailable system temp directory needs the shared fallback too.
+  }
+  return SHARED_ROOT;
+}
+
+const ROOT = storageRoot();
+const DIRECTORY = join(ROOT, "images");
+const SHARED_DIRECTORY = join(SHARED_ROOT, "images");
+const DIRECTORIES = [...new Set([DIRECTORY, SHARED_DIRECTORY, OLD_DIRECTORY])];
+const PREFIX = `(?:${DIRECTORIES.map((dir) => escapePattern(join(dir, "copy-"))).join("|")})`;
+const LEGACY = `${escapePattern(join(OLD_TEMP, "pi-composer-"))}[a-zA-Z0-9]{6}[/\\\\]copy-`;
 export const SNAPSHOT = new RegExp(
   `(?:${PREFIX}([a-f0-9]{64})(?:-\\d+)?|${LEGACY}([a-f0-9]{16}))\\.(png|jpeg|gif|webp|bmp)`,
   "gu",
@@ -30,7 +52,7 @@ export const SNAPSHOT = new RegExp(
 
 export function temporaryName(path: string) {
   return (
-    path.startsWith(DIRECTORY + sep) ||
+    DIRECTORIES.some((dir) => path.startsWith(dir + sep)) ||
     /[/\\]pi-composer-[a-zA-Z0-9]{6}[/\\](?:image|copy-[a-f0-9]{16})\.(?:png|jpeg|gif|webp|bmp)$/u.test(
       path,
     )
@@ -40,7 +62,7 @@ export function temporaryName(path: string) {
 // Check each component before descending: recursive mkdir would follow links in /tmp.
 async function checkDirectory(
   create: boolean,
-  directories = [ROOT, IMAGES, DIRECTORY],
+  directories = [ROOT, DIRECTORY],
 ) {
   for (const path of directories) {
     if (create) {
@@ -49,43 +71,87 @@ async function checkDirectory(
       });
     }
     const info = await lstat(path);
-    if (
-      !info.isDirectory() ||
-      (UID !== undefined && (info.uid !== UID || (info.mode & 0o077) !== 0))
-    ) {
+    if (!info.isDirectory() || !privateToUser(info)) {
       throw new Error(`Unsafe image directory: ${path}`);
     }
   }
 }
 
-async function readPrivate(path: string) {
+function sameFile(a: Stats, b: Stats) {
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeMs === b.mtimeMs &&
+    a.ctimeMs === b.ctimeMs
+  );
+}
+
+async function snapshotDigest(path: string) {
+  const match = path.matchAll(SNAPSHOT).next().value;
+  if (match?.[0] !== path) return;
+  const dir = dirname(path);
+  if (match[2]) {
+    await checkDirectory(false, [dir]);
+  } else if (dir === SHARED_DIRECTORY) {
+    await checkDirectory(false, [SHARED_ROOT, SHARED_DIRECTORY]);
+  } else if (dir === OLD_DIRECTORY) {
+    await checkDirectory(false, [OLD_ROOT, OLD_IMAGES, OLD_DIRECTORY]);
+  } else {
+    await checkDirectory(false);
+  }
+  return match[1] ?? match[2];
+}
+
+export async function imageStat(path: string) {
+  if (!(await snapshotDigest(path))) return stat(path);
+  const info = await lstat(path);
+  if (!info.isFile() || info.nlink !== 1 || !privateToUser(info)) {
+    throw new Error(`Unsafe image copy: ${path}`);
+  }
+  return info;
+}
+
+// Bound the allocation even if the file grows while it is being read.
+export async function readImageBytes(path: string, expected: Stats) {
+  if (!expected.isFile() || expected.size > MAX_IMAGE_BYTES) return;
+  const digest = await snapshotDigest(path);
   const file = await open(
     path,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    constants.O_RDONLY |
+      constants.O_NONBLOCK |
+      (digest ? constants.O_NOFOLLOW : 0),
   );
   try {
     const info = await file.stat();
-    if (
-      !info.isFile() ||
-      info.nlink !== 1 ||
-      (UID !== undefined && (info.uid !== UID || (info.mode & 0o077) !== 0))
-    ) {
-      return;
+    if (!sameFile(info, expected) || !info.isFile()) return;
+    if (digest && (info.nlink !== 1 || !privateToUser(info))) return;
+    const bytes = Buffer.allocUnsafe(info.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const {bytesRead} = await file.read(bytes, offset, bytes.length - offset);
+      if (!bytesRead) return;
+      offset += bytesRead;
     }
-    return await file.readFile();
+    if (!sameFile(await file.stat(), expected)) return;
+    if (digest && !hash("sha256", bytes).startsWith(digest)) return;
+    return bytes;
   } finally {
     await file.close();
   }
 }
 
-export async function readSnapshot(path: string): Promise<Picture | undefined> {
+export async function readSnapshot(
+  path: string,
+  limit = MAX_IMAGE_BYTES,
+): Promise<Picture | undefined> {
   const match = path.matchAll(SNAPSHOT).next().value;
   if (match?.[0] !== path) return;
   try {
-    await checkDirectory(false, match[2] ? [dirname(path)] : undefined);
-    const bytes = await readPrivate(path);
-    const digest = match[1] ?? match[2];
-    if (bytes && digest && hash("sha256", bytes).startsWith(digest)) {
+    const info = await imageStat(path);
+    if (info.size > limit) return;
+    const bytes = await readImageBytes(path, info);
+    if (bytes) {
       return {
         type: "image",
         path,
@@ -116,7 +182,7 @@ export async function snapshotPath(picture: Picture): Promise<string> {
       if (
         info.isFile() &&
         info.size === bytes.length &&
-        (await readPrivate(path).catch(() => {}))?.equals(bytes)
+        (await readImageBytes(path, info).catch(() => {}))?.equals(bytes)
       ) {
         return path;
       }
@@ -142,7 +208,7 @@ export async function imagePath(picture: Picture): Promise<string> {
     const bytes = Buffer.from(data, "base64");
     const info = await stat(path).catch(() => {});
     if (info?.isFile() && info.size === bytes.length) {
-      const original = await readFile(path).catch(() => {});
+      const original = await readImageBytes(path, info).catch(() => {});
       if (original?.equals(bytes)) return path;
     }
   }

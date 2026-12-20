@@ -1,6 +1,7 @@
 import {
   type Draft,
   join,
+  longPaste,
   plain,
   replace,
   size,
@@ -40,7 +41,8 @@ function wordBoundary(text: string, backwards: boolean) {
 function lineBoundary(text: string, backwards: boolean) {
   if (backwards) return text.lastIndexOf("\n") + 1;
   const next = text.indexOf("\n");
-  return next < 0 ? text.length : next;
+  if (next < 0) return text.length;
+  return text[next - 1] === "\r" ? next - 1 : next;
 }
 
 export class Editing {
@@ -50,7 +52,16 @@ export class Editing {
   private last?: Change;
   private yankIndex = 0;
   private repeat?: string;
-  cleared = false;
+
+  get cleared() {
+    const previous = this.undoStates.at(-1);
+    return (
+      this.current.draft.length === 0 &&
+      previous !== undefined &&
+      previous.draft.length > 0 &&
+      this.current.stash === previous.stash
+    );
+  }
 
   get canUndo() {
     return this.undoStates.length > 0;
@@ -65,7 +76,6 @@ export class Editing {
   }
 
   private save(before: State) {
-    this.cleared = false;
     this.undoStates.push(before);
     if (this.undoStates.length > 200) this.undoStates.shift();
   }
@@ -81,7 +91,6 @@ export class Editing {
   reset(draft: Draft = []) {
     this.current = {...end(draft), stash: this.current.stash};
     this.undoStates.length = 0;
-    this.cleared = false;
     this.last = undefined;
     this.dismiss();
   }
@@ -116,7 +125,6 @@ export class Editing {
   }
 
   undoEdit() {
-    this.cleared = false;
     const restored = this.undoStates.pop();
     if (restored) this.current = restored;
     this.last = undefined;
@@ -241,13 +249,11 @@ export class Editing {
       });
     } else if (this.repeat === text) {
       this.apply(replace(draft, cursor - 1, cursor, [text]));
-      return cursor - 1;
-    } else if (text.length > 1000 || text.split("\n").length > 10) {
+    } else if (longPaste(text)) {
       this.insert([{type: "paste", text}]);
       this.repeat = text;
     } else if (text) {
       this.insert([text]);
     }
-    return cursor;
   }
 }

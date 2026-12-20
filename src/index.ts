@@ -10,9 +10,17 @@ import {Composer} from "./editor.js";
 import {saveInvocation} from "./history.js";
 import {visiblePrompt} from "./message.js";
 
-// Pi replaces the extension instance on fork but keeps the terminal. Only a
-// confirmed shutdown can pass the selected entry to the destination editor.
-const forks = new WeakMap<TUI, {file?: string; text: string; draft: Draft}>();
+// Pi reloads even module-level state. The terminal survives, so use a one-shot
+// handoff tied to that terminal and the confirmed destination session.
+const HANDOFF = Symbol.for("pi-composer:handoff");
+type Terminal = TUI & {
+  [HANDOFF]?: {
+    file?: string;
+    reason: string;
+    previous: ReturnType<Composer["handoff"]>;
+    fork?: {text: string; draft: Draft};
+  };
+};
 
 function messageText(
   content: string | readonly ({type: "text"; text: string} | {type: "image"})[],
@@ -27,12 +35,21 @@ function messageText(
 export default function composer(pi: ExtensionAPI) {
   let editor: Composer | undefined;
   let target: string | undefined;
-  let terminal: TUI | undefined;
+  let terminal: Terminal | undefined;
   let forkId: string | undefined;
 
   // Live Markdown has no entry ID. Remember only text backed by image blocks.
   const live = new Set<string>();
   let context: ExtensionContext | undefined;
+
+  pi.registerCommand("composer-history", {
+    description: "Search and reuse messages from this project or all projects",
+    handler: () => {
+      editor?.search();
+      return Promise.resolve();
+    },
+  });
+
   pi.registerMarkdownTransformer(
     (text, {messageId}) => {
       if (!text.includes("Image paths (Pi Composer):")) return text;
@@ -68,26 +85,34 @@ export default function composer(pi: ExtensionAPI) {
     });
     // Pi first copies the previous editor's text, then writes selectedText.
     if (!terminal || !editor) return;
-    const fork = forks.get(terminal);
-    forks.delete(terminal);
+    const state = terminal[HANDOFF];
+    delete terminal[HANDOFF];
     if (
-      event.reason === "fork" &&
-      fork &&
-      fork.file === ctx.sessionManager.getSessionFile()
+      state &&
+      state.reason === event.reason &&
+      state.file === ctx.sessionManager.getSessionFile()
     ) {
-      editor.fork = fork;
+      editor.inherit(state.previous, event.reason === "reload");
+      editor.fork = state.fork;
     }
   });
   pi.on("session_before_fork", ({entryId, position}) => {
     forkId = position === "before" ? entryId : undefined;
   });
   pi.on("session_shutdown", async ({reason, targetSessionFile}, ctx) => {
-    if (reason === "fork" && terminal && forkId && editor) {
-      const entry = ctx.sessionManager.getEntry(forkId);
-      if (entry?.type === "message" && entry.message.role === "user") {
-        const text = messageText(entry.message.content);
-        const draft = await editor.entry(forkId);
-        if (draft) forks.set(terminal, {file: targetSessionFile, text, draft});
+    if (reason !== "quit" && terminal && editor) {
+      const file =
+        reason === "reload"
+          ? ctx.sessionManager.getSessionFile()
+          : targetSessionFile;
+      terminal[HANDOFF] = {reason, file, previous: editor.handoff()};
+      if (reason === "fork" && forkId) {
+        const entry = ctx.sessionManager.getEntry(forkId);
+        if (entry?.type === "message" && entry.message.role === "user") {
+          const text = messageText(entry.message.content);
+          const draft = await editor.entry(forkId);
+          if (draft) terminal[HANDOFF].fork = {text, draft};
+        }
       }
     }
     forkId = undefined;
