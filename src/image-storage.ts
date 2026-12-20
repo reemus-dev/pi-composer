@@ -20,15 +20,11 @@ export const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 
 const UID = process.getuid?.();
 const TEMP = tmpdir();
-const OLD_TEMP = UID === undefined ? TEMP : "/tmp";
 /** Holds copies when the system temp directory isn't private to the user. */
-const SHARED_ROOT = join(OLD_TEMP, `pi-composer-${UID ?? "local"}`);
-
-// Earlier versions wrote copies here. Copied text can still name them, so they're
-// read but never written.
-const OLD_ROOT = join(OLD_TEMP, "pi-composer");
-const OLD_IMAGES = join(OLD_ROOT, "images");
-const OLD_DIRECTORY = join(OLD_IMAGES, String(UID ?? "local"));
+const SHARED_ROOT = join(
+  UID === undefined ? TEMP : "/tmp",
+  `pi-composer-${UID ?? "local"}`,
+);
 
 function privateToUser(info: Stats) {
   return UID === undefined || (info.uid === UID && (info.mode & 0o077) === 0);
@@ -46,38 +42,32 @@ function storageRoot() {
   return SHARED_ROOT;
 }
 
-const ROOT = storageRoot();
-const DIRECTORY = join(ROOT, "images");
-const SHARED_DIRECTORY = join(SHARED_ROOT, "images");
-const DIRECTORIES = [...new Set([DIRECTORY, SHARED_DIRECTORY, OLD_DIRECTORY])];
+const DIRECTORY = join(storageRoot(), "images");
+/** Another session can have a different temp directory and use the shared one. */
+const DIRECTORIES = [...new Set([DIRECTORY, join(SHARED_ROOT, "images")])];
 
-const PREFIX = `(?:${DIRECTORIES.map((dir) => escapePattern(join(dir, "copy-"))).join("|")})`;
-/** Random folders with shorter digests, from before copies had a fixed folder. */
-const LEGACY = `${escapePattern(join(OLD_TEMP, "pi-composer-"))}[a-zA-Z0-9]{6}[/\\\\]copy-`;
-/** Matches the path of a copied image in any of these locations. */
+const PREFIXES = DIRECTORIES.map((dir) => escapePattern(join(dir, "copy-")));
+/** Matches the path of a copied image, capturing its digest and format. */
 export const SNAPSHOT = new RegExp(
-  `(?:${PREFIX}([a-f0-9]{64})(?:-\\d+)?|${LEGACY}([a-f0-9]{16}))\\.(png|jpeg|gif|webp|bmp)`,
+  `(?:${PREFIXES.join("|")})([a-f0-9]{64})(?:-\\d+)?\\.(png|jpeg|gif|webp|bmp)`,
   "gu",
 );
 
+function matchSnapshot(path: string) {
+  const match = path.matchAll(SNAPSHOT).next().value;
+  return match?.[0] === path ? match : undefined;
+}
+
 export function temporaryName(path: string) {
-  return (
-    DIRECTORIES.some((dir) => path.startsWith(dir + sep)) ||
-    /[/\\]pi-composer-[a-zA-Z0-9]{6}[/\\](?:image|copy-[a-f0-9]{16})\.(?:png|jpeg|gif|webp|bmp)$/u.test(
-      path,
-    )
-  );
+  return DIRECTORIES.some((dir) => path.startsWith(dir + sep));
 }
 
 /**
- * Checks each component before descending, because a recursive mkdir would
- * follow links in /tmp.
+ * Checks the storage root before the image directory inside it, because a
+ * recursive mkdir would follow links in /tmp.
  */
-async function checkDirectory(
-  mode: "check" | "create",
-  directories = [ROOT, DIRECTORY],
-) {
-  for (const path of directories) {
+async function checkDirectory(directory: string, mode: "check" | "create") {
+  for (const path of [dirname(directory), directory]) {
     if (mode === "create") {
       await mkdir(path, {mode: 0o700}).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "EEXIST") throw error;
@@ -104,21 +94,9 @@ function sameFile(a: Stats, b: Stats) {
 
 /** Reads the digest in a copy's name after checking that its folder is private. */
 async function snapshotDigest(path: string) {
-  const match = path.matchAll(SNAPSHOT).next().value;
-  if (match?.[0] !== path) return;
-
-  const dir = dirname(path);
-  if (match[2]) {
-    await checkDirectory("check", [dir]);
-  } else if (dir === SHARED_DIRECTORY) {
-    await checkDirectory("check", [SHARED_ROOT, SHARED_DIRECTORY]);
-  } else if (dir === OLD_DIRECTORY) {
-    await checkDirectory("check", [OLD_ROOT, OLD_IMAGES, OLD_DIRECTORY]);
-  } else {
-    await checkDirectory("check");
-  }
-
-  return match[1] ?? match[2];
+  const digest = matchSnapshot(path)?.[1];
+  if (digest) await checkDirectory(dirname(path), "check");
+  return digest;
 }
 
 export async function imageStat(path: string) {
@@ -156,7 +134,7 @@ export async function readImageBytes(path: string, expected: Stats) {
     }
 
     if (!sameFile(await file.stat(), expected)) return;
-    if (digest && !hash("sha256", bytes).startsWith(digest)) return;
+    if (digest && hash("sha256", bytes) !== digest) return;
     return bytes;
   } finally {
     await file.close();
@@ -167,8 +145,8 @@ export async function readSnapshot(
   path: string,
   limit = MAX_IMAGE_BYTES,
 ): Promise<Picture | undefined> {
-  const match = path.matchAll(SNAPSHOT).next().value;
-  if (match?.[0] !== path) return;
+  const match = matchSnapshot(path);
+  if (!match) return;
 
   try {
     const info = await imageStat(path);
@@ -179,7 +157,7 @@ export async function readSnapshot(
         type: "image",
         path,
         data: bytes.toString("base64"),
-        mimeType: `image/${match[3]}`,
+        mimeType: `image/${match[2]}`,
       };
     }
   } catch {
@@ -197,7 +175,7 @@ export async function snapshotPath(picture: Picture): Promise<string> {
 
   const bytes = Buffer.from(picture.data, "base64");
   const base = join(DIRECTORY, `copy-${hash("sha256", bytes)}`);
-  await checkDirectory("create");
+  await checkDirectory(DIRECTORY, "create");
 
   // Leave a changed copy alone. Its old references must still resolve as missing.
   for (let index = 0; index < 100; index++) {
