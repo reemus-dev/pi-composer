@@ -25,11 +25,13 @@ Here is the failing run: [paste #1 +42 lines]
 
 - **Idle:** Use no more rows than Pi's idle editor. Use the active theme, quiet
   labels and a clear cursor.
-- **Click to edit:** Near an edge with hidden text, center the clicked row as
-  far as the draft allows. Keep the view steady for other clicks and drags.
-  Arrow keys scroll only as needed to keep the cursor visible.
+- **Click to edit:** Keep the view steady when clicking the cursor's current
+  screen row. Center a different row near an edge with hidden text as far as the
+  draft allows. Arrow keys scroll only as needed to keep the cursor visible.
 - **Drag selection:** Add no prompt prefix, padding or side borders to draft
   rows. Keep the user's indentation. Handle buttons on click, never on a drag.
+  Hold a vertical drag at either edge to scroll the draft or History preview.
+  Keep the selection anchored in the text and leave the editing cursor in place.
 - **Borders:** Keep Pi's thinking-level and Bash-mode colors.
 - **Top border:** Preserve Pi's working indicator on the left and hidden-line
   count in the center. Fit actions on the right, then a temporary hint in the

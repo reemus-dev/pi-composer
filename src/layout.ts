@@ -154,21 +154,28 @@ export class Layout {
   }
 
   offset(row: number, column: number) {
-    return this.cell(Math.max(0, Math.min(row, this.height - 1)), column).start;
+    const line = this.rows[Math.max(0, Math.min(row, this.height - 1))]!;
+    return (line.findLast((stop) => stop.column <= column) ?? line[0]!).offset;
   }
 
   // A drag selects whole graphemes and chips, not their displayed cells.
   cell(row: number, column: number): Range {
     const line = this.rows[row]!;
-    const index = Math.max(
-      0,
-      line.findLastIndex((stop) => stop.column <= column),
-    );
+    const index = line.findLastIndex((stop) => stop.column <= column);
+    if (index < 0) return {start: line[0]!.offset, end: line[0]!.offset};
     const stop = line[index]!;
     const start = stop.offset;
     const end =
       line[index + 1]?.offset ?? this.rows[row + 1]?.[0]?.offset ?? start;
-    return {start, end: stop.text ? end : start};
+    if (!stop.text) return {start, end: start};
+    // A soft wrap leaves unused cells after the last glyph, not more of it.
+    if (
+      index === line.length - 1 &&
+      column >= stop.column + visibleWidth(stop.text)
+    ) {
+      return {start: end, end};
+    }
+    return {start, end};
   }
 
   render(

@@ -60,6 +60,7 @@ export class Composer extends CustomEditor {
   private frame?: Frame;
   private width = 80;
   private first = 0;
+  private scrolled?: Layout;
   private top = 0;
   private visible = 1;
   private column?: number;
@@ -106,6 +107,7 @@ export class Composer extends CustomEditor {
 
   close() {
     this.closed = true;
+    this.selection.clear();
     this.input.destroy();
     clearTimeout(this.hintTimer);
     this.cycle?.stop();
@@ -284,6 +286,7 @@ export class Composer extends CustomEditor {
   }
 
   private resetHints() {
+    this.scrolled = undefined;
     this.selection.clear();
     this.alert = "";
     this.column = undefined;
@@ -373,15 +376,28 @@ export class Composer extends CustomEditor {
     this.visible = Math.min(max, layout.height);
     this.first = Math.max(
       0,
-      row - this.visible + 1,
-      Math.min(this.first, row, layout.height - this.visible),
+      Math.min(this.first, layout.height - this.visible),
     );
+    // Keep the next click on the row the user saw, even after clearing the selection.
+    if (this.scrolled !== layout) {
+      this.first = Math.max(row - this.visible + 1, Math.min(this.first, row));
+    }
     const above =
       this.panel?.render(width, this.focused, this.visible + 2) ??
       this.above(width);
     this.top = above.length;
     this.selection.update(
-      {layout, x: 0, y: this.top + 1, first: this.first, height: this.visible},
+      {
+        layout,
+        x: 0,
+        y: this.top + 1,
+        first: this.first,
+        height: this.visible,
+        scroll: (first) => {
+          this.scrolled = layout;
+          this.first = first;
+        },
+      },
       this.panel?.surface,
     );
     if (this.panel && !this.getText() && !this.border.indicator) {
@@ -467,9 +483,10 @@ export class Composer extends CustomEditor {
     const cursor = layout.offset(row, column);
     const margin = Math.min(2, Math.floor(this.visible / 3));
     if (
-      (visibleRow < margin && this.first > 0) ||
-      (visibleRow >= this.visible - margin &&
-        this.first + this.visible < layout.height)
+      row !== layout.position(this.editing.current.cursor).row &&
+      ((visibleRow < margin && this.first > 0) ||
+        (visibleRow >= this.visible - margin &&
+          this.first + this.visible < layout.height))
     ) {
       this.first = row - Math.floor(this.visible / 2);
     }
@@ -814,6 +831,7 @@ export class Composer extends CustomEditor {
     const copied = copy && this.selection.copy();
     this.selection.clear();
     if (copied) return;
+    this.scrolled = undefined;
     if (this.panel) {
       this.panel.handleInput(data);
       return;

@@ -10,11 +10,23 @@ reuse messages.**
 ### Writing and editing
 
 - Keep large pastes compact. Paste the same text again to expand it in place.
-- Click near the edge of a long draft to reveal the lines beyond it.
 - Stash a draft for this session and restore it with a click.
 - Undo an edit or recover a cleared draft.
 - Edit the full text in your external editor without losing attachments.
 - Keep Pi's theme, familiar shortcuts and autocomplete.
+
+### Mouse selection and navigation
+
+In fullscreen Pi:
+
+- Click to place the cursor. Clicking a different row near an edge reveals more
+  lines. Clicking the current row keeps the view steady.
+- Double-click to select a word or triple-click to select a whole line.
+- Drag and hold at the top or bottom of the draft or History preview to keep
+  selecting as it scrolls.
+- Copy text with its original indentation, spacing and line breaks, without
+  added padding, borders or line breaks from screen wrapping.
+- Copy collapsed pastes as full text and images as temporary local paths.
 
 ### Image attachments
 

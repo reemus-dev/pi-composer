@@ -539,6 +539,9 @@ export class Picker {
         ...this.panel,
         layout,
         first: top,
+        scroll: (first) => {
+          this.anchor = {source: layout.labelOffset(first)!};
+        },
         onSelect: () => {
           this.pinned = true;
         },
