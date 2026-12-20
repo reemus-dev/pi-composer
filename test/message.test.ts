@@ -4,7 +4,6 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
 import {type Draft, type Picture, plain} from "../src/draft.js";
-import {pastedPaths} from "../src/media.js";
 import {recorded, Submissions, visiblePrompt} from "../src/message.js";
 import {externalEdit} from "../src/transfer.js";
 
@@ -20,45 +19,34 @@ async function writeImage(dir: string, name: string) {
   return {...png, path};
 }
 
-/**
- * Submits a draft with one image while Pi is busy and runs Pi's input event.
- * Returns the text Pi then keeps in its queue.
- */
-async function enqueue(queue: Submissions, draft: Draft) {
-  const text = queue.submit(await queue.prepare(draft), true, (raw) => raw);
-  const input = queue.input({type: "input", source: "interactive", text});
+/** Submits a draft while Pi is busy and returns the raw text that Pi holds. */
+async function hold(queue: Submissions, draft: Draft) {
+  return queue.submit(await queue.prepare(draft), true, (raw) => raw);
+}
 
-  assert.ok(input?.action === "transform");
+/** Passes held text through the input event, as Pi does after compaction. */
+function flush(queue: Submissions, text: string) {
+  const result = queue.input({type: "input", source: "interactive", text});
+  assert.ok(result?.action === "transform");
+  return result;
+}
+
+/** Holds and flushes a draft with one image. Returns the text in Pi's queue. */
+async function enqueue(queue: Submissions, draft: Draft) {
+  const input = flush(queue, await hold(queue, draft));
   assert.equal(input.images?.length, 1);
   return input.text;
 }
 
-// ─── Pasted paths ───
+function command(name: string, source: "skill" | "prompt", path: string) {
+  return {
+    name,
+    source,
+    sourceInfo: {path, source: "local", origin: "top-level", scope: "user"},
+  } as const;
+}
 
-await test("pasted paths attach their images, but a command with an image argument stays text", async () => {
-  await using dir = await mkdtempDisposable(join(tmpdir(), "paste-"));
-  const image = await writeImage(dir.path, "example.png");
-
-  // The dot makes the command look like a file name.
-  assert.equal(
-    await pastedPaths(`python3.12 ${image.path}`, dir.path),
-    undefined,
-  );
-  assert.equal(await pastedPaths("not-here.png", dir.path), undefined);
-
-  const escaped = await writeImage(dir.path, "shot [1].png");
-  assert.deepEqual(await pastedPaths(String.raw`shot\ \[1\].png`, dir.path), [
-    escaped,
-  ]);
-
-  await writeFile(join(dir.path, "notes.txt"), "notes");
-  assert.deepEqual(await pastedPaths(`notes.txt ${image.path}`, dir.path), [
-    "notes.txt ",
-    image,
-  ]);
-});
-
-// ─── Recorded messages ───
+// ─── Path lists and recorded messages ───
 
 await test("a quoted path list stays text, even in a message with a real image", async () => {
   await using dir = await mkdtempDisposable(join(tmpdir(), "quote-"));
@@ -82,6 +70,49 @@ await test("a quoted path list stays text, even in a message with a real image",
   const omitted = `${text}\n\n[Image omitted: unsupported image]`;
   assert.deepEqual(recorded(omitted, []).at(-1), {type: "missing"});
   assert.match(visiblePrompt(omitted, false), /Image omitted/u);
+});
+
+await test("identical images are sent once, and typed or pasted image labels stay text", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "references-"));
+  const first = await writeImage(dir.path, "first.png");
+  const same = await writeImage(dir.path, "same.png");
+  const second = {...png, data: "YWJj", path: join(dir.path, "other.png")};
+  await writeFile(second.path, second.data, "base64");
+
+  // "[Image " and the paste form a literal "[Image 1]" only once joined.
+  const paste = {type: "paste", text: "1] not an attachment\n"} as const;
+  const draft = [
+    "[Image ",
+    paste,
+    first,
+    " then ",
+    second,
+    " [Image 1] ",
+    same,
+  ];
+
+  const queue = new Submissions(() => []);
+  const result = flush(queue, await hold(queue, draft));
+  assert.deepEqual(
+    result.images?.map((image) => image.data),
+    [first.data, second.data],
+  );
+  assert.equal(
+    visiblePrompt(result.text, true),
+    "[Image 1] not an attachment\n[Image 1] then [Image 2] [Image 1] [Image 1]",
+  );
+
+  // A saved message holds the paste only as text. Composer keeps the original
+  // draft and restores its chip when it retrieves queued input.
+  assert.deepEqual(recorded(result.text, [png, second]), [
+    "[Image " + paste.text,
+    first,
+    " then ",
+    second,
+    " [Image 1] ",
+    same,
+  ]);
+  assert.deepEqual(queue.retrieve(result.text, []), draft);
 });
 
 await test("pi-paster messages restore their images and keep a path the user typed", async () => {
@@ -113,7 +144,7 @@ await test("pi-paster messages restore their images and keep a path the user typ
 
 // ─── Queue retrieval and delivery ───
 
-await test("retrieval follows Pi's queue order and marks an image missing if its message was rewritten", async () => {
+await test("retrieval follows Pi's queue order, not the order of sending", async () => {
   await using dir = await mkdtempDisposable(join(tmpdir(), "queue-"));
   const queue = new Submissions(() => []);
   const imageA = await writeImage(dir.path, "a.png");
@@ -126,56 +157,16 @@ await test("retrieval follows Pi's queue order and marks an image missing if its
     queue.retrieve(`${sentSecond}\n\n${sentFirst}\n\ndraft`, ["draft"]),
     ["Check ", imageA, "\n\nCheck ", imageB, "\n\ndraft"],
   );
-
-  // Another extension's input hook can change the text after Composer's.
-  const message = await enqueue(queue, ["Check ", imageA]);
-  const rewritten = queue.retrieve(message.replace("Check", "Review"), []);
-  assert.match(plain(rewritten), /^Review .*\[missing image 1\]$/su);
 });
 
-await test("identical images are sent once, and typed or pasted image labels stay text", async () => {
-  await using dir = await mkdtempDisposable(join(tmpdir(), "references-"));
-  const first = await writeImage(dir.path, "first.png");
-  const same = await writeImage(dir.path, "same.png");
-  const second = {...png, data: "YWJj", path: join(dir.path, "other.png")};
-  await writeFile(second.path, second.data, "base64");
-
-  // "[Image " and the paste form a literal "[Image 1]" only once joined.
-  const paste = {type: "paste", text: "1] not an attachment\n"} as const;
-  const draft = [
-    "[Image ",
-    paste,
-    first,
-    " then ",
-    second,
-    " [Image 1] ",
-    same,
-  ];
-
+await test("a queued message rewritten by another extension shows its image as missing", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "rewrite-"));
+  const image = await writeImage(dir.path, "a.png");
   const queue = new Submissions(() => []);
-  const text = queue.submit(await queue.prepare(draft), true, (raw) => raw);
-  const result = queue.input({type: "input", source: "interactive", text});
-  assert.ok(result?.action === "transform");
-  assert.deepEqual(
-    result.images?.map((image) => image.data),
-    [first.data, second.data],
-  );
-  assert.equal(
-    visiblePrompt(result.text, true),
-    "[Image 1] not an attachment\n[Image 1] then [Image 2] [Image 1] [Image 1]",
-  );
 
-  // A saved message holds the paste only as text. Composer keeps the original
-  // draft and restores its chip when it retrieves queued input.
-  assert.deepEqual(recorded(result.text, [png, second]), [
-    "[Image " + paste.text,
-    first,
-    " then ",
-    second,
-    " [Image 1] ",
-    same,
-  ]);
-  assert.deepEqual(queue.retrieve(result.text, []), draft);
+  const message = await enqueue(queue, ["Check ", image]);
+  const rewritten = queue.retrieve(message.replace("Check", "Review"), []);
+  assert.match(plain(rewritten), /^Review .*\[missing image 1\]$/su);
 });
 
 await test("a prompt held during compaction keeps its draft when more input arrives before delivery", async () => {
@@ -184,15 +175,14 @@ await test("a prompt held during compaction keeps its draft when more input arri
   const queue = new Submissions(() => []);
 
   const draft = ["Check ", image];
-  const text = queue.submit(await queue.prepare(draft), true, (raw) => raw);
+  const held = await hold(queue, draft);
   assert.deepEqual(
     queue.queued().map((item) => item.draft),
     [draft],
   );
 
   // After compaction, Pi can process several inputs before it delivers one.
-  const first = queue.input({type: "input", source: "interactive", text});
-  assert.ok(first?.action === "transform");
+  const first = flush(queue, held);
   queue.input({type: "input", source: "interactive", text: "next"});
 
   assert.deepEqual(
@@ -202,54 +192,61 @@ await test("a prompt held during compaction keeps its draft when more input arri
   assert.equal(queue.queued().length, 0);
 });
 
-await test("a failed compaction flush restores each draft once and never resends a delivered prompt", async () => {
+await test("a failed compaction flush restores each draft once", async () => {
   await using dir = await mkdtempDisposable(join(tmpdir(), "flush-"));
   const image = await writeImage(dir.path, "a.png");
   const queue = new Submissions(() => []);
 
-  // Pi holds the raw text during compaction, then flushes it through input.
-  const hold = async (draft: Draft) =>
-    queue.submit(await queue.prepare(draft), true, (raw) => raw);
-  const flush = (text: string) =>
-    queue.input({type: "input", source: "interactive", text});
-
-  // Pi returns the whole batch, including a second copy of B as raw text.
-  const heldA = await hold(["A ", image]);
-  const heldB = await hold(["B ", image]);
-  assert.equal(flush(heldA)?.action, "transform");
-  const flushedB = flush(heldB);
-  assert.ok(flushedB?.action === "transform");
+  const heldA = await hold(queue, ["A ", image]);
+  const heldB = await hold(queue, ["B ", image]);
+  flush(queue, heldA);
+  const flushedB = flush(queue, heldB);
   queue.release("settled");
+
+  // Pi returns the whole batch, so B appears both as flushed and held text.
   assert.deepEqual(
     queue.retrieve(`${flushedB.text}\n\n${heldA}\n\n${heldB}\n\ntail`, [
       "tail",
     ]),
     ["B ", image, "\n\nA ", image, "\n\ntail"],
   );
+});
 
-  // A held message can quote another one, including its path list.
-  const heldOriginal = await hold(["Original ", image]);
-  const flushedOriginal = flush(heldOriginal);
-  assert.ok(flushedOriginal?.action === "transform");
-  const heldQuote = await hold([`${flushedOriginal.text}\n\nAlso `, image]);
+await test("a held message can quote another queued message and its path list", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "flush-"));
+  const image = await writeImage(dir.path, "a.png");
+  const queue = new Submissions(() => []);
+
+  const heldOriginal = await hold(queue, ["Original ", image]);
+  const {text: quoted} = flush(queue, heldOriginal);
+  const heldQuote = await hold(queue, [`${quoted}\n\nAlso `, image]);
+
   assert.deepEqual(queue.retrieve(`${heldOriginal}\n\n${heldQuote}`, []), [
     "Original ",
     image,
-    `\n\n${flushedOriginal.text}\n\nAlso `,
+    `\n\n${quoted}\n\nAlso `,
     image,
   ]);
+});
 
-  // Flushed again before delivery, a prompt returns to the editor.
-  const heldC = await hold(["C ", image]);
-  assert.equal(flush(heldC)?.action, "transform");
-  assert.deepEqual(flush(heldC), {action: "restore", draft: ["C ", image]});
+await test("a prompt flushed twice returns to the editor, or is dropped if already delivered", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "flush-"));
+  const image = await writeImage(dir.path, "a.png");
+  const queue = new Submissions(() => []);
+  const flushAgain = (text: string) =>
+    queue.input({type: "input", source: "interactive", text});
 
-  // Flushed again after delivery, it is dropped.
-  const heldD = await hold(["D ", image]);
-  const flushedD = flush(heldD);
-  assert.ok(flushedD?.action === "transform");
-  queue.delivered(flushedD.text, 1);
-  assert.equal(flush(heldD)?.action, "handled");
+  const undelivered = await hold(queue, ["C ", image]);
+  flush(queue, undelivered);
+  assert.deepEqual(flushAgain(undelivered), {
+    action: "restore",
+    draft: ["C ", image],
+  });
+
+  const delivered = await hold(queue, ["D ", image]);
+  const flushed = flush(queue, delivered);
+  queue.delivered(flushed.text, 1);
+  assert.equal(flushAgain(delivered)?.action, "handled");
 });
 
 await test("retrieval never attaches the image of an idle or settled prompt", async () => {
@@ -355,16 +352,7 @@ await test("external editing separates files with identical images, and reviews 
 
 await test("queued skills return as typed, without absorbing nearby messages or quotes", async () => {
   const queue = new Submissions(() => [
-    {
-      name: "skill:inspect",
-      source: "skill",
-      sourceInfo: {
-        path: "/skill.md",
-        source: "local",
-        origin: "top-level",
-        scope: "user",
-      },
-    },
+    command("skill:inspect", "skill", "/skill.md"),
   ]);
 
   const block =
@@ -387,66 +375,74 @@ await test("queued skills return as typed, without absorbing nearby messages or 
   );
 });
 
-await test("skills and templates keep their images, and unsupported templates are rejected", async () => {
-  await using dir = await mkdtempDisposable(join(tmpdir(), "prompt-"));
+await test("a skill with an image returns as typed after Pi expands it", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "skill-"));
   const image = await writeImage(dir.path, "example.png");
-  const templatePath = join(dir.path, "review.md");
-  const sourceInfo = {
-    path: templatePath,
-    source: "local",
-    origin: "top-level",
-    scope: "user",
-  } as const;
   const queue = new Submissions(() => [
-    {name: "skill:inspect", source: "skill", sourceInfo},
-    {name: "review", source: "prompt", sourceInfo},
+    command("skill:inspect", "skill", "/skill.md"),
   ]);
 
-  // Pi expands a skill after Composer adds the path list.
-  const skillDraft = ["/skill:inspect Check ", image];
-  const skill = await enqueue(queue, skillDraft);
-  const expandedSkill = skill.replace(
+  const draft = ["/skill:inspect Check ", image];
+  const queued = await enqueue(queue, draft);
+  const expanded = queued.replace(
     "/skill:inspect ",
     '<skill name="inspect" location="/skill.md">\nInspect\n</skill>\n\n',
   );
 
   // The skill's arguments are the same text as this whole message.
   const standalone = await enqueue(queue, ["Check ", image]);
-  assert.deepEqual(queue.retrieve(`${standalone}\n\n${expandedSkill}`, []), [
+  assert.deepEqual(queue.retrieve(`${standalone}\n\n${expanded}`, []), [
     "Check ",
     image,
     "\n\n/skill:inspect Check ",
     image,
   ]);
-  assert.deepEqual(recorded(expandedSkill, [png]), skillDraft);
+  assert.deepEqual(recorded(expanded, [png]), draft);
+});
 
-  // Without images, Pi expands the template. Composer restores the typed command.
-  await writeFile(templatePath, "Review $ARGUMENTS please");
-  const invocation = '/review "two words"   here';
+await test("a text-only template returns as typed after Pi expands it", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "template-"));
+  const path = join(dir.path, "review.md");
+  await writeFile(path, "Review $ARGUMENTS please");
+  const queue = new Submissions(() => [command("review", "prompt", path)]);
+
+  const typed = '/review "two words"   here';
   await queue.remember({
     type: "input",
     source: "interactive",
     streamingBehavior: "steer",
-    text: invocation,
+    text: typed,
   });
-  assert.deepEqual(queue.retrieve("Review two words here please", []), [
-    invocation,
-  ]);
+  assert.deepEqual(queue.retrieve("Review two words here please", []), [typed]);
+});
 
-  // With an image, Composer expands it first. Otherwise Pi would insert the
-  // path list as part of the arguments.
-  const templateDraft = ["/review Check ", image];
-  const message = await enqueue(queue, templateDraft);
-  assert.deepEqual(recorded(message, [png]), [
+await test("a template with an image keeps the path list out of its arguments", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "template-"));
+  const image = await writeImage(dir.path, "example.png");
+  const path = join(dir.path, "review.md");
+  await writeFile(path, "Review $ARGUMENTS please");
+  const queue = new Submissions(() => [command("review", "prompt", path)]);
+
+  const draft = ["/review Check ", image];
+  const queued = await enqueue(queue, draft);
+  assert.deepEqual(recorded(queued, [png]), [
     "Review Check ",
     image,
     " please",
   ]);
-  assert.deepEqual(queue.retrieve(message, []), templateDraft);
+  assert.deepEqual(queue.retrieve(queued, []), draft);
+});
 
-  await writeFile(templatePath, "/review $ARGUMENTS");
-  await assert.rejects(queue.prepare(templateDraft), /Nested/u);
+await test("an image is rejected in a nested template or one with separate arguments", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "template-"));
+  const image = await writeImage(dir.path, "example.png");
+  const path = join(dir.path, "review.md");
+  const queue = new Submissions(() => [command("review", "prompt", path)]);
+  const draft = ["/review Check ", image];
 
-  await writeFile(templatePath, "Review $2 then $1");
-  await assert.rejects(queue.prepare(templateDraft), /placeholder/u);
+  await writeFile(path, "/review $ARGUMENTS");
+  await assert.rejects(queue.prepare(draft), /Nested/u);
+
+  await writeFile(path, "Review $2 then $1");
+  await assert.rejects(queue.prepare(draft), /placeholder/u);
 });

@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtempDisposable,
   rename,
+  rm,
   symlink,
   truncate,
   unlink,
@@ -26,6 +27,17 @@ const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   "base64",
 );
+
+async function writeImage(dir: string, name: string) {
+  const path = join(dir, name);
+  await writeFile(path, PNG);
+  return {
+    type: "image",
+    path,
+    data: PNG.toString("base64"),
+    mimeType: "image/png",
+  } as const;
+}
 
 await test("review finds whole image paths in prose, and never matches only the end of a missing path", async () => {
   await using dir = await mkdtempDisposable(join(tmpdir(), "mentions-"));
@@ -90,6 +102,29 @@ await test("loading a reviewed image fails once its file has changed or gone", a
   await assert.rejects(item.load(), /read/iu);
 });
 
+await test("pasted paths attach their images, but a command with an image argument stays text", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "paste-"));
+  const image = await writeImage(dir.path, "example.png");
+
+  // The dot makes the command look like a file name.
+  assert.equal(
+    await pastedPaths(`python3.12 ${image.path}`, dir.path),
+    undefined,
+  );
+  assert.equal(await pastedPaths("not-here.png", dir.path), undefined);
+
+  const escaped = await writeImage(dir.path, "shot [1].png");
+  assert.deepEqual(await pastedPaths(String.raw`shot\ \[1\].png`, dir.path), [
+    escaped,
+  ]);
+
+  await writeFile(join(dir.path, "notes.txt"), "notes");
+  assert.deepEqual(await pastedPaths(`notes.txt ${image.path}`, dir.path), [
+    "notes.txt ",
+    image,
+  ]);
+});
+
 await test("a paste over the image count or size limit keeps its text for review", async () => {
   await using dir = await mkdtempDisposable(join(tmpdir(), "batch-"));
   const names = Array.from({length: 7}, (_, i) => `${i}.png`);
@@ -126,7 +161,7 @@ await test("a paste over the image count or size limit keeps its text for review
   await assert.rejects(large.load(), /50 MiB/u);
 });
 
-await test("only intact private copies restore, and a missing one keeps the pasted text", async (t) => {
+await test("a copied image restores while intact, and keeps the pasted text once altered or deleted", async (t) => {
   const bytes = Buffer.concat([PNG, Buffer.from(randomUUID())]);
   const picture = {
     type: "image",
@@ -134,7 +169,8 @@ await test("only intact private copies restore, and a missing one keeps the past
     mimeType: "image/png",
   } as const;
   const path = await snapshotPath(picture);
-  t.after(() => unlink(path));
+  // The test deletes this copy itself, unless it fails first.
+  t.after(() => rm(path, {force: true}));
 
   const text = `See ${path}.`;
   assert.deepEqual(await pastedText(text, tmpdir()), {
@@ -162,12 +198,25 @@ await test("only intact private copies restore, and a missing one keeps the past
     text,
     draft: ["See ", {type: "missing"}, "."],
   });
+});
 
-  assert.equal(await readSnapshot(replacement, bytes.length - 1), undefined);
+await test("a copied image is rejected if it is too large, linked or readable by others", async (t) => {
+  const bytes = Buffer.concat([PNG, Buffer.from(randomUUID())]);
+  const path = await snapshotPath({
+    type: "image",
+    data: bytes.toString("base64"),
+    mimeType: "image/png",
+  });
+  t.after(() => unlink(path));
 
-  await symlink(replacement, path);
+  assert.equal(await readSnapshot(path, bytes.length - 1), undefined);
+
+  // The link has a valid copy's name and leads to the right bytes.
+  const link = path.replace(/\.png$/u, "-1.png");
+  await symlink(path, link);
+  t.after(() => unlink(link));
+  assert.equal(await readSnapshot(link), undefined);
+
+  await chmod(path, 0o644);
   assert.equal(await readSnapshot(path), undefined);
-
-  await chmod(replacement, 0o644);
-  assert.equal(await readSnapshot(replacement), undefined);
 });
