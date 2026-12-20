@@ -75,12 +75,6 @@ await test("review finds whole image paths in prose, and never matches only the 
     ),
     ["b.png", "b.png"],
   );
-
-  // The folder name ends in a space.
-  const path = join(cwd, "trail /a b.png");
-  assert.deepEqual(await pastedPaths(`"${path}"`, cwd), [
-    {type: "image", path, data: PNG.toString("base64"), mimeType: "image/png"},
-  ]);
 });
 
 await test("loading a reviewed image fails once its file has changed or gone", async () => {
@@ -117,6 +111,11 @@ await test("pasted paths attach their images, but a command with an image argume
   assert.deepEqual(await pastedPaths(String.raw`shot\ \[1\].png`, dir.path), [
     escaped,
   ]);
+
+  // The folder name ends in a space.
+  await mkdir(join(dir.path, "trail "));
+  const quoted = await writeImage(dir.path, "trail /a b.png");
+  assert.deepEqual(await pastedPaths(`"${quoted.path}"`, dir.path), [quoted]);
 
   await writeFile(join(dir.path, "notes.txt"), "notes");
   assert.deepEqual(await pastedPaths(`notes.txt ${image.path}`, dir.path), [
