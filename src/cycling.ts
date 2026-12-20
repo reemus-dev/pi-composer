@@ -15,14 +15,15 @@ export class Cycling {
   private readonly entries: Promise<Pick<Prompt, "load">[]>;
   readonly original: Snapshot;
   private index = -1;
-  readonly directory: boolean;
+  readonly scope: "branch" | "directory";
 
-  constructor(history: History, snapshot: Snapshot, directory: boolean) {
+  constructor(history: History, snapshot: Snapshot, scope: Cycling["scope"]) {
     this.original = snapshot;
-    this.directory = directory;
-    this.entries = directory
-      ? directoryPrompts(history, this.scan.signal)
-      : Promise.resolve(history.branch());
+    this.scope = scope;
+    this.entries =
+      scope === "directory"
+        ? directoryPrompts(history, this.scan.signal)
+        : Promise.resolve(history.branch());
   }
 
   stop() {
@@ -48,7 +49,7 @@ export class Cycling {
     this.index = index;
     const draft = await entry.load();
     if (!this.scan.signal.aborted && this.index === index) {
-      return older && !this.directory ? {draft, cursor: 0} : end(draft);
+      return older && this.scope === "branch" ? {draft, cursor: 0} : end(draft);
     }
   }
 

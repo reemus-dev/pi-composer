@@ -84,9 +84,9 @@ export class EditingKeys {
     } else if (keys.matches(data, "tui.editor.undo")) {
       editing.undoEdit();
     } else if (keys.matches(data, "tui.editor.yank")) {
-      editing.yankEdit(false);
+      editing.yankEdit("latest");
     } else if (keys.matches(data, "tui.editor.yankPop")) {
-      editing.yankEdit(true);
+      editing.yankEdit("older");
     } else {
       return this.edit(data, keys, editing);
     }
@@ -107,7 +107,7 @@ export class EditingKeys {
       }
     }
     const text = printable(data);
-    if (text) editing.insert([text], true);
+    if (text) editing.insert([text], "typing");
     return text ? "update" : "cancel";
   }
 }

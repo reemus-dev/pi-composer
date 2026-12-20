@@ -123,10 +123,11 @@ export function numbered(draft: Draft) {
   });
 }
 
-export function plain(draft: Draft, expand = false) {
+/** Returns the draft as text, with collapsed pastes as labels or in full. */
+export function plain(draft: Draft, pastes: "labels" | "expanded" = "labels") {
   return numbered(draft)
     .map(({part, text}) =>
-      expand && typeof part !== "string" && part.type === "paste"
+      pastes === "expanded" && typeof part !== "string" && part.type === "paste"
         ? part.text
         : text,
     )

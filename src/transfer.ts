@@ -201,7 +201,7 @@ function links(value: string, refs: References) {
  */
 export async function externalEdit(draft: Draft) {
   const refs: References = new Map();
-  const literal = plain(draft, true);
+  const literal = plain(draft, "expanded");
   const labels = new Map<string, string>();
   let text = "";
 

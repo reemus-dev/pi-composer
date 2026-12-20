@@ -22,6 +22,7 @@ import {escapePattern} from "./text.js";
 
 type Choice = {draft: Draft; replace: boolean} | undefined;
 type Action = "append" | "replace" | "copy";
+type Scope = "project" | "all";
 type Hit = {prompt: Prompt; start: number; end: number};
 /** Clickable part of a row. */
 type Target = {row: number; left: number; right: number; run: () => void};
@@ -34,7 +35,7 @@ function age(time: number) {
   return `${Math.floor(minutes / 1440)}d`;
 }
 
-function safeText(part: string) {
+function replaceControls(part: string) {
   return part.split("\n").map(replaceControlCharacters).join("\n");
 }
 
@@ -57,9 +58,11 @@ function highlight(
   const match =
     start === end
       ? ""
-      : theme.bold(theme.fg("accent", safeText(text.slice(start, end))));
+      : theme.bold(theme.fg("accent", replaceControls(text.slice(start, end))));
   return (
-    safeText(text.slice(from, start)) + match + safeText(text.slice(end, to))
+    replaceControls(text.slice(from, start)) +
+    match +
+    replaceControls(text.slice(end, to))
   );
 }
 
@@ -68,7 +71,7 @@ export class Picker {
   /** Tallest body so far, which keeps the search field still while filtering. */
   private bodyHeight = 0;
 
-  private all = false;
+  private scope: Scope = "project";
   private scan = new AbortController();
   private status = "";
 
@@ -109,7 +112,7 @@ export class Picker {
       placeholderStyle: (text) => theme.fg("muted", text),
     });
 
-    void this.search(false);
+    void this.search("project");
   }
 
   dispose() {
@@ -119,11 +122,11 @@ export class Picker {
 
   // ─── Search ───
 
-  private async search(all: boolean) {
+  private async search(scope: Scope) {
     this.scan.abort();
     this.scan = new AbortController();
     const {signal} = this.scan;
-    this.all = all;
+    this.scope = scope;
     this.status = "Searching…";
     this.prompts.clear();
     this.filter();
@@ -131,10 +134,7 @@ export class Picker {
     const pending: Prompt[] = [];
     let refresh = 0;
     try {
-      for await (const batch of this.history.list(
-        all ? "all" : "project",
-        signal,
-      )) {
+      for await (const batch of this.history.list(scope, signal)) {
         if (signal.aborted) return;
         for (const item of batch) pending.push(item);
 
@@ -154,6 +154,10 @@ export class Picker {
     if (signal.aborted) return;
     if (pending.length > 0) this.merge(pending);
     this.tui.requestRender();
+  }
+
+  private toggleScope() {
+    void this.search(this.scope === "all" ? "project" : "all");
   }
 
   private merge(batch: Prompt[]) {
@@ -301,7 +305,7 @@ export class Picker {
     } else if (this.keys.matches(data, "tui.select.cancel")) {
       this.done();
     } else if (this.keys.matches(data, "tui.input.tab")) {
-      void this.search(!this.all);
+      this.toggleScope();
     } else if (this.keys.matches(data, "tui.select.up")) {
       this.move(this.index - 1);
     } else if (this.keys.matches(data, "tui.select.down")) {
@@ -381,7 +385,7 @@ export class Picker {
       left,
       width >= 11 ? "Project" : "Proj",
       () => {
-        if (this.all) void this.search(false);
+        if (this.scope !== "project") void this.search("project");
       },
     );
     const all = this.button(
@@ -389,7 +393,7 @@ export class Picker {
       left + project.length + divider.length,
       "All",
       () => {
-        if (!this.all) void this.search(true);
+        if (this.scope !== "all") void this.search("all");
       },
     );
 
@@ -397,9 +401,9 @@ export class Picker {
     return (
       title +
       this.theme.fg("border", "─".repeat(space) + (left ? " " : "")) +
-      (this.all ? muted(project) : accent(project)) +
+      (this.scope === "all" ? muted(project) : accent(project)) +
       this.theme.fg("borderMuted", divider) +
-      (this.all ? accent(all) : muted(all)) +
+      (this.scope === "all" ? accent(all) : muted(all)) +
       (width >= 16 ? this.theme.fg("border", " ──") : "")
     );
   }
@@ -447,7 +451,7 @@ export class Picker {
       {
         key: this.shortcut("tui.input.tab"),
         label: "Scope",
-        run: () => void this.search(!this.all),
+        run: () => this.toggleScope(),
       },
       {
         key: this.shortcut("tui.select.cancel"),
@@ -488,9 +492,10 @@ export class Picker {
     const {prompt, start} = hit;
     const selected = hit === this.hits[this.index];
 
-    const name = this.all
-      ? `${truncateToWidth(replaceControlCharacters(prompt.project), Math.floor(width / 4))} `
-      : "";
+    const name =
+      this.scope === "all"
+        ? `${truncateToWidth(replaceControlCharacters(prompt.project), Math.floor(width / 4))} `
+        : "";
     const marker = selected ? this.theme.fg("accent", "›") : " ";
     const prefix = `${marker} ${this.theme.fg("muted", age(prompt.time).padStart(3))}  ${name}`;
 
@@ -613,15 +618,12 @@ export class Picker {
       };
     }
 
-    const rows = layout.render(
-      -1,
-      false,
-      false,
-      this.theme,
-      top,
-      height,
-      this.selection.range(layout),
-    );
+    const rows = layout.render({
+      theme: this.theme,
+      firstRow: top,
+      count: height,
+      selection: this.selection.range(layout),
+    });
 
     let at = layout.height;
     for (const block of images) {
@@ -669,9 +671,10 @@ export class Picker {
       lines.push(...this.body(hit, width, body, lines.length));
     } else {
       const scope = this.shortcut("tui.input.tab");
-      const empty = this.all
-        ? "No matches"
-        : `No matches · ${scope || "Click All"} to search All`;
+      const empty =
+        this.scope === "all"
+          ? "No matches"
+          : `No matches · ${scope || "Click All"} to search All`;
       lines.push(
         this.theme.fg(
           "muted",

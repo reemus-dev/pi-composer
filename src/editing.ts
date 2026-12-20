@@ -224,7 +224,8 @@ export class Editing {
     this.apply(next, action);
   }
 
-  yankEdit(cycle: boolean) {
+  yankEdit(kill: "latest" | "older") {
+    const cycle = kill === "older";
     if (this.kills.length === 0 || (cycle && this.last !== "yank")) return;
 
     const {draft, cursor} = this.current;
@@ -239,13 +240,10 @@ export class Editing {
     );
   }
 
-  insert(parts: Draft, typing = false) {
+  insert(parts: Draft, action?: "typing") {
     const {draft, cursor} = this.current;
-    if (typing && /^\s/u.test(plain(parts))) this.last = undefined;
-    this.apply(
-      replace(draft, cursor, cursor, parts),
-      typing ? "typing" : undefined,
-    );
+    if (action === "typing" && /^\s/u.test(plain(parts))) this.last = undefined;
+    this.apply(replace(draft, cursor, cursor, parts), action);
   }
 
   paste(text: string, images?: Draft) {

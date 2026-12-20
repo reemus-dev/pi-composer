@@ -167,7 +167,7 @@ export class Completion {
     this.forced = false;
   }
 
-  async update(force = false) {
+  async update({force = false} = {}) {
     const provider = this.provider;
     if (!provider) return;
 

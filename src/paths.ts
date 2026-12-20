@@ -74,11 +74,11 @@ export function temporaryName(path: string) {
  * follow links in /tmp.
  */
 async function checkDirectory(
-  create: boolean,
+  mode: "check" | "create",
   directories = [ROOT, DIRECTORY],
 ) {
   for (const path of directories) {
-    if (create) {
+    if (mode === "create") {
       await mkdir(path, {mode: 0o700}).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "EEXIST") throw error;
       });
@@ -109,13 +109,13 @@ async function snapshotDigest(path: string) {
 
   const dir = dirname(path);
   if (match[2]) {
-    await checkDirectory(false, [dir]);
+    await checkDirectory("check", [dir]);
   } else if (dir === SHARED_DIRECTORY) {
-    await checkDirectory(false, [SHARED_ROOT, SHARED_DIRECTORY]);
+    await checkDirectory("check", [SHARED_ROOT, SHARED_DIRECTORY]);
   } else if (dir === OLD_DIRECTORY) {
-    await checkDirectory(false, [OLD_ROOT, OLD_IMAGES, OLD_DIRECTORY]);
+    await checkDirectory("check", [OLD_ROOT, OLD_IMAGES, OLD_DIRECTORY]);
   } else {
-    await checkDirectory(false);
+    await checkDirectory("check");
   }
 
   return match[1] ?? match[2];
@@ -197,7 +197,7 @@ export async function snapshotPath(picture: Picture): Promise<string> {
 
   const bytes = Buffer.from(picture.data, "base64");
   const base = join(DIRECTORY, `copy-${hash("sha256", bytes)}`);
-  await checkDirectory(true);
+  await checkDirectory("create");
 
   // Leave a changed copy alone. Its old references must still resolve as missing.
   for (let index = 0; index < 100; index++) {

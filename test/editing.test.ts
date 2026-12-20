@@ -13,7 +13,7 @@ await test("the space between pasted images is editable and deletable", () => {
   editor.paste("", [first]);
   editor.paste("", [second]);
   const {draft} = editor.current;
-  assert.equal(plain(draft, true), "[Image 1] [Image 2]");
+  assert.equal(plain(draft, "expanded"), "[Image 1] [Image 2]");
   const layout = new Layout(draft, 80);
   const separator = visibleWidth("[▧ 1]");
   editor.move(layout.offset(0, separator));

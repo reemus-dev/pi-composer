@@ -23,6 +23,18 @@ type Stop = {
 
 export type Range = {start: number; end: number};
 
+/** The editing cursor. `selected` means it has selected the chip it's on. */
+type Caret = {offset: number; selected: boolean; focused: boolean};
+
+type RenderOptions = {
+  theme: Theme;
+  firstRow: number;
+  count: number;
+  /** Omit it for text that isn't being edited. */
+  caret?: Caret;
+  selection?: Range;
+};
+
 function fitLabel(label: string, chip: Chip, number: number, width: number) {
   if (visibleWidth(label) <= width) return label;
   if (chip.type === "paste") return width >= 3 ? "[≡]" : "≡";
@@ -215,15 +227,7 @@ export class Layout {
     return {start, end};
   }
 
-  render(
-    cursor: number,
-    selected: boolean,
-    focused: boolean,
-    theme: Theme,
-    firstRow: number,
-    count: number,
-    selection?: Range,
-  ) {
+  render({theme, firstRow, count, caret, selection}: RenderOptions) {
     const start = Math.max(0, firstRow);
     return this.rows.slice(start, start + Math.max(0, count)).map((line) => {
       let result = "";
@@ -232,9 +236,9 @@ export class Layout {
           selection &&
           stop.offset >= selection.start &&
           stop.offset < selection.end;
-        const active = !marked && stop.offset === cursor;
-        if (active && focused) result += CURSOR_MARKER;
-        const text = paint(stop, active, selected, theme);
+        const active = !marked && stop.offset === caret?.offset;
+        if (active && caret?.focused) result += CURSOR_MARKER;
+        const text = paint(stop, active, caret?.selected ?? false, theme);
         result += marked ? theme.inverse(text) : text;
       }
       return result;

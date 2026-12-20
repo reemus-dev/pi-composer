@@ -317,7 +317,7 @@ async function promptDraft(
   draft: Draft,
   commands: ExtensionAPI["getCommands"],
 ) {
-  const text = plain(draft, true).trimStart();
+  const text = plain(draft, "expanded").trimStart();
   if (text.startsWith("!")) {
     throw new Error("Shell commands cannot include images.");
   }
@@ -354,7 +354,7 @@ async function promptDraft(
     template.slice(at + slot.length),
   ]);
 
-  const next = /^\/(\S+)/u.exec(plain(expanded, true).trimStart())?.[1];
+  const next = /^\/(\S+)/u.exec(plain(expanded, "expanded").trimStart())?.[1];
   if (
     next &&
     available.some(
@@ -551,7 +551,7 @@ export class Submissions {
 
   submit<T>(prepared: Prepared, busy: boolean, send: (raw: string) => T) {
     const id = randomUUID();
-    const raw = `${plain(prepared.draft, true).trim()}\n\n[composer:${id}]`;
+    const raw = `${plain(prepared.draft, "expanded").trim()}\n\n[composer:${id}]`;
     this.pending.set(id, {
       ...prepared,
       raw,
@@ -736,7 +736,7 @@ export class Submissions {
   }
 
   /** Finds each submission in the queue text and removes it from `pending`. */
-  private matches(queued: string) {
+  private claim(queued: string) {
     const entries = this.deliveryOrder();
     const raw = this.receipts(queued);
     const spans = [...raw.values()];
@@ -808,10 +808,10 @@ export class Submissions {
    * blank lines too. The order in the returned string is Pi's, not send order.
    */
   retrieve(text: string, current: Draft): Draft {
-    const tail = plain(current, true);
+    const tail = plain(current, "expanded");
     const hasTail = tail.trim() !== "" && text.endsWith(`\n\n${tail}`);
     const queued = hasTail ? text.slice(0, -tail.length - 2) : text;
-    const spans = this.matches(queued);
+    const spans = this.claim(queued);
 
     // A later input hook can rewrite the prose. A surviving path list is
     // evidence of a lost attachment, not enough to choose its pixels.

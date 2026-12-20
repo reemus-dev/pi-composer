@@ -70,7 +70,7 @@ export function saveInvocation(
   time: number,
   text: string,
 ) {
-  if (!plain(draft, true).trimStart().startsWith("/")) return;
+  if (!plain(draft, "expanded").trimStart().startsWith("/")) return;
 
   const parts: string[] = [];
   let run = "";
@@ -501,6 +501,11 @@ export class History {
   private readonly saved = new Map<string, Saved>();
   readonly recent: Recent[] = [];
 
+  constructor(
+    private readonly ctx: ExtensionContext,
+    private readonly submissions: Submissions,
+  ) {}
+
   /**
    * Keeps a short, session-local history outside the recorded branch, because
    * Pi reports submitted input before authentication, but not a failed
@@ -554,11 +559,6 @@ export class History {
     );
     if (index !== -1) this.recent.splice(index, 1);
   }
-
-  constructor(
-    private readonly ctx: ExtensionContext,
-    private readonly submissions: Submissions,
-  ) {}
 
   private live(entry: SessionEntry, cwd = this.ctx.cwd) {
     if (entry.type !== "message" || entry.message.role !== "user") return;
