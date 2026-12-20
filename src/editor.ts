@@ -295,13 +295,15 @@ export class Composer extends CustomEditor {
     const before = this.editing.current.draft;
     this.resetHints();
     const update = action() === "update";
-    if (this.editing.current.draft !== before) {
+    const changed = this.editing.current.draft !== before;
+    if (changed) {
       this.stopCycling();
       this.onChange?.(this.getText());
     }
-    if (update) {
+    if (!update) this.menu.cancel();
+    else if (changed) {
       void this.menu.update().catch((error: unknown) => this.report(error));
-    } else this.menu.cancel();
+    }
     this.tui.requestRender();
   }
 

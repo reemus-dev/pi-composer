@@ -160,13 +160,16 @@ export class Completion {
   async update(force = false) {
     const provider = this.provider;
     if (!provider) return;
-    const continuing = this.forced;
-    this.cancel();
     const snapshot = this.options.get();
-    const context = query(snapshot, provider, force || continuing);
-    if (!context) return;
+    const context = query(snapshot, provider, force || this.forced);
+    if (!context) {
+      this.cancel();
+      return;
+    }
     const {lines, line, col, name, files} = context;
 
+    // Keep the list visible. Aborting invalidates its accept callback immediately.
+    this.request?.abort();
     this.forced = files;
     this.request = new AbortController();
     const {signal} = this.request;

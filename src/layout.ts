@@ -87,7 +87,8 @@ export class Layout {
     ) => {
       const boundary = chip !== undefined || /^\s/u.test(text);
       if (column + cells > limit && !boundary && wordStart > 0) wrap(wordStart);
-      if (column + cells > limit) wrap();
+      // A separator can use the cursor cell instead of indenting the next row.
+      if (column + cells > (text === " " ? width : limit)) wrap();
       const source = offset + labelOffset;
       const stop: Stop = {offset, column, text, chip, source};
       if (match) {
