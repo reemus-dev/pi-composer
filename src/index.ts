@@ -10,9 +10,12 @@ import {Composer} from "./editor.js";
 import {saveInvocation} from "./history.js";
 import {visiblePrompt} from "./message.js";
 
-// Pi reloads even module-level state. The terminal survives, so use a one-shot
-// handoff tied to that terminal and the confirmed destination session.
+/**
+ * Pi reloads even module-level state, but the terminal survives. This one-shot
+ * handoff is tied to that terminal and the confirmed destination session.
+ */
 const HANDOFF = Symbol.for("pi-composer:handoff");
+
 type Terminal = TUI & {
   [HANDOFF]?: {
     file?: string;
@@ -60,11 +63,13 @@ export default function composer(pi: ExtensionAPI) {
           context?.ui.theme,
         );
       }
+
       const entry = context?.sessionManager.getEntry(messageId);
       const content =
         entry?.type === "message" && entry.message.role === "user"
           ? entry.message.content
           : undefined;
+
       return visiblePrompt(
         text,
         Array.isArray(content) && content.some((p) => p.type === "image"),
@@ -73,20 +78,25 @@ export default function composer(pi: ExtensionAPI) {
     },
     {messageTypes: ["user"]},
   );
+
   pi.on("session_start", (event, ctx) => {
     if (ctx.mode !== "tui") return;
     context = ctx;
     live.clear();
+
     ctx.ui.setEditorComponent((tui, theme, keys) => {
       terminal = tui;
       editor?.close();
       editor = new Composer(tui, theme, keys, ctx, () => pi.getCommands());
       return editor;
     });
+
     // Pi first copies the previous editor's text, then writes selectedText.
     if (!terminal || !editor) return;
+
     const state = terminal[HANDOFF];
     delete terminal[HANDOFF];
+
     if (
       state &&
       state.reason === event.reason &&
@@ -96,9 +106,11 @@ export default function composer(pi: ExtensionAPI) {
       editor.fork = state.fork;
     }
   });
+
   pi.on("session_before_fork", ({entryId, position}) => {
     forkId = position === "before" ? entryId : undefined;
   });
+
   pi.on("session_shutdown", async ({reason, targetSessionFile}, ctx) => {
     if (reason !== "quit" && terminal && editor) {
       const file =
@@ -115,6 +127,7 @@ export default function composer(pi: ExtensionAPI) {
         }
       }
     }
+
     forkId = undefined;
     terminal = undefined;
     editor?.close();
@@ -127,6 +140,7 @@ export default function composer(pi: ExtensionAPI) {
   pi.on("input", async (event, ctx) => {
     const result = editor?.submissions.input(event);
     if (!result) await editor?.submissions.remember(event);
+
     if (result?.action === "restore") {
       editor?.restoreRejected(result.draft);
       ctx.ui.notify(
@@ -135,23 +149,29 @@ export default function composer(pi: ExtensionAPI) {
       );
       return {action: "handled"};
     }
+
     return result;
   });
+
   pi.on("message_start", ({message}, ctx) => {
     if (!editor || message.role !== "user") return;
     const {content} = message;
     const text = messageText(content);
+
     const count =
       typeof content === "string"
         ? 0
         : content.filter((p) => p.type === "image").length;
+
     if (text.includes("Image paths (Pi Composer):")) {
       const key = hash("sha256", parseSkillBlock(text)?.userMessage ?? text);
       if (count) live.add(key);
       else live.delete(key);
     }
+
     const delivered = editor.recorded(text, count);
     if (delivered) saveInvocation(pi, delivered.draft, message.timestamp, text);
+
     if (delivered?.omitted) {
       ctx.ui.notify(
         "Pi omitted an image. Check the attachments before continuing.",
@@ -167,6 +187,7 @@ export default function composer(pi: ExtensionAPI) {
   pi.on("session_before_tree", ({preparation}) => {
     target = preparation.targetId;
   });
+
   pi.on("session_tree", async () => {
     const id = target;
     target = undefined;

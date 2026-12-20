@@ -4,6 +4,7 @@ import type {Editing} from "./editing.js";
 
 export type Action = "history" | "stash" | "restore" | "undo" | "review";
 type Indicator = Parameters<CustomEditor["setWorkingStatusIndicator"]>[0];
+
 const icons =
   process.env.PI_NERD_FONTS === "1"
     ? {
@@ -52,21 +53,25 @@ export class Border {
     review: boolean,
   ) {
     this.buttons.clear();
+
     const line = (n: number) => rule("─".repeat(Math.max(0, n)));
     const overflow = hidden > 0 ? ` ↑ ${hidden} more ` : "";
     const middle = Math.floor((width - visibleWidth(overflow)) / 2);
+
     let right = "";
     const button = (action: Action, icon: string) => {
       const cells = visibleWidth(icon) + 2;
       const start = width - (right ? visibleWidth(right) : 2) - cells;
       if (start < 1) return;
       for (let i = 0; i < cells; i++) this.buttons.set(start + i, action);
+
       const hovered = this.hover === action;
       const color =
         action === "restore" || action === "review" ? "accent" : "muted";
       const fg = theme.fg(hovered ? "text" : color, ` ${icon} `);
       right = (hovered ? theme.bg("selectedBg", fg) : fg) + (right || line(2));
     };
+
     if (editing) {
       button("history", icons.history);
       if (editing.current.stash) button("restore", icons.restore);
@@ -79,6 +84,7 @@ export class Border {
     const center = hidden > 0 && middle + visibleWidth(overflow) < available;
     const room = (center ? middle : available) - 5;
     const status = this.indicator;
+
     let left = "";
     if (status && room > 0) {
       let label = status.renderInBorder(room);
@@ -87,9 +93,11 @@ export class Border {
       }
       if (label && visibleWidth(label) <= room) left = `${line(2)} ${label} `;
     }
+
     if (center && middle > visibleWidth(left)) {
       left += line(middle - visibleWidth(left)) + rule(overflow);
     }
+
     const minimum = visibleWidth(left) + 1;
     const label = editing ? hint(editing, this.hover) : "";
     if (
@@ -98,6 +106,7 @@ export class Border {
     ) {
       right = theme.fg("muted", ` ${label} `) + line(1) + right;
     }
+
     return (
       left + line(width - visibleWidth(left) - visibleWidth(right)) + right
     );

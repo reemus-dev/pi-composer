@@ -39,6 +39,7 @@ import {
   reviewDraft,
 } from "./transfer.js";
 
+// Terminals wrap pasted text in these markers.
 const START = "\u001B[200~";
 const END = "\u001B[201~";
 
@@ -47,33 +48,53 @@ type Frame = {draft: Draft; width: number; layout: Layout; hasPaths: boolean};
 export class Composer extends CustomEditor {
   private readonly ctx: ExtensionContext;
   private readonly keys: KeybindingsManager;
+
   private readonly editing = new Editing();
   private readonly selection: Selection;
   private readonly editingKeys = new EditingKeys();
+
   private readonly border = new Border();
   private hintTimer?: ReturnType<typeof setTimeout>;
+
   private readonly menu: Completion;
   private readonly prompts: History;
   readonly submissions: Submissions;
+
+  /** Original draft for the text Pi writes after `/fork`. */
   fork?: {text: string; draft: Draft};
+
   private cycle?: Cycling;
   private panel?: Picker | Review;
+
   private frame?: Frame;
   private width = 80;
+  /** First visible draft row. */
   private first = 0;
+  /**
+   * Layout last scrolled by a drag. The view stays put instead of following the
+   * cursor until the layout changes or the next key or edit clears this.
+   */
   private scrolled?: Layout;
+  /** Row where the autocomplete list starts, below its divider. */
   private menuStart = 0;
+  /** Row of the draft's top border, below any panel, preview or menu. */
   private top = 0;
+  /** Number of draft rows shown. */
   private visible = 1;
+  /** Column that vertical movement returns to after a shorter row. */
   private column?: number;
+
   private alert = "";
+
   private readonly external = new AsyncLocalStorage<{
     original: Snapshot;
     edit: Awaited<ReturnType<typeof externalEdit>>;
   }>();
+  /** Set only while Pi's submit or follow-up handler runs. */
   private outgoing?: {text: string; draft: Draft; follow: boolean};
   private returning?: number;
   private pairedRead?: Snapshot;
+
   private readonly input = new StdinBuffer();
   private collecting = false;
   private loading?: "input" | "external";
@@ -92,11 +113,13 @@ export class Composer extends CustomEditor {
     this.selection = new Selection(tui);
     this.submissions = new Submissions(commands);
     this.keys = keys;
+
     this.input.on("data", (key) => this.key(key));
     this.input.on("paste", (text) => {
       this.collecting = false;
       this.key(START + text + END);
     });
+
     this.prompts = new History(ctx, this.submissions);
     this.menu = new Completion({
       get: () => this.editing.current,
@@ -116,6 +139,8 @@ export class Composer extends CustomEditor {
     this.panel?.dispose();
     this.menu.cancel();
   }
+
+  // ─── Pi's editor interface ───
 
   override setPaddingX() {
     super.setPaddingX(0);
@@ -158,10 +183,12 @@ export class Composer extends CustomEditor {
   override getExpandedText() {
     const external = this.external.getStore();
     if (external) return external.edit.text;
+
     if (this.outgoing?.follow) {
       this.outgoing.follow = false;
       return this.outgoing.text;
     }
+
     const current = this.editing.current;
     // Pi restores the queue by reading the draft and writing the combined
     // string synchronously. This also covers interruptions outside key handlers.
@@ -181,6 +208,7 @@ export class Composer extends CustomEditor {
           if (this.closed) return;
           this.returning = Infinity;
           if (!result) return;
+
           if (this.editing.current !== external.original) {
             throw new Error("Draft changed. External edit not applied.");
           }
@@ -190,11 +218,14 @@ export class Composer extends CustomEditor {
       );
       return;
     }
+
     const value = clean(text);
     const {current} = this.editing;
     let draft: Draft = value ? [value] : [];
+
     const fork = this.fork;
     this.fork = undefined;
+
     if (fork?.text === text) {
       draft = fork.draft;
     } else if (text === plain(current.draft, true)) {
@@ -206,6 +237,7 @@ export class Composer extends CustomEditor {
       this.change(() => this.editing.reset(retrieved));
       return;
     }
+
     this.pairedRead = undefined;
     if (draft.length === 0 && current.draft.length === 0) return;
     this.change(() => this.editing.apply(end(draft)));
@@ -215,9 +247,12 @@ export class Composer extends CustomEditor {
     this.change(() => this.editing.insert([clean(text)]));
   }
 
+  // ─── Submitted and restored drafts ───
+
   override addToHistory(text: string) {
     // Ignore transcript replays. Only the submit callback has the original draft.
     if (this.outgoing?.text !== text) return;
+
     const name = /^\/(\S+)/u.exec(text)?.[1];
     const command =
       text.startsWith("!") ||
@@ -225,6 +260,7 @@ export class Composer extends CustomEditor {
         this.commands().some(
           (item) => item.name === name && item.source === "extension",
         ));
+
     this.prompts.remember(this.outgoing.draft, command);
   }
 
@@ -232,6 +268,7 @@ export class Composer extends CustomEditor {
     const delivered = this.submissions.delivered(text, count);
     if (delivered) this.prompts.recorded(delivered.draft);
     else if (count === 0) this.prompts.recorded([text]);
+
     return delivered;
   }
 
@@ -254,12 +291,14 @@ export class Composer extends CustomEditor {
       this.prompts.recent.push(...recent);
       this.submissions.adopt(submissions);
     }
+
     if (
       clean(plain(current.draft, true)) !==
       clean(plain(this.editing.current.draft, true))
     ) {
       return;
     }
+
     this.editing.reset();
     this.editing.current = {
       ...current,
@@ -276,11 +315,14 @@ export class Composer extends CustomEditor {
     this.stopCycling();
     const original = this.editing.current;
     if (this.getText().trim()) return;
+
     const draft = await this.entry(id);
     if (draft && original === this.editing.current && !this.closed) {
       this.change(() => this.editing.apply(end(draft)));
     }
   }
+
+  // ─── Draft changes ───
 
   private stopCycling() {
     this.cycle?.stop();
@@ -296,19 +338,28 @@ export class Composer extends CustomEditor {
     this.editingKeys.cancelJump();
   }
 
+  /**
+   * Runs an edit, then updates everything that depends on the draft.
+   *
+   * Autocomplete follows only typing and deletion, which return `update`. Any
+   * other edit closes it.
+   */
   private change(action: () => void | "update" | "cancel") {
     const before = this.editing.current.draft;
     this.resetHints();
     const update = action() === "update";
     const changed = this.editing.current.draft !== before;
+
     if (changed) {
       this.stopCycling();
       this.onChange?.(this.getText());
     }
+
     if (!update) this.menu.cancel();
     else if (changed) {
       void this.menu.update().catch((error: unknown) => this.report(error));
     }
+
     this.tui.requestRender();
   }
 
@@ -318,6 +369,8 @@ export class Composer extends CustomEditor {
     ).replaceAll("\n", " ");
     this.tui.requestRender();
   }
+
+  // ─── Rendering ───
 
   private geometry() {
     const {draft} = this.editing.current;
@@ -334,6 +387,7 @@ export class Composer extends CustomEditor {
         }),
       };
     }
+
     return this.frame.layout;
   }
 
@@ -342,8 +396,10 @@ export class Composer extends CustomEditor {
     if (this.alert) {
       return [theme.fg("error", truncateToWidth(this.alert, width))];
     }
+
     const {draft, cursor, selected} = this.editing.current;
     if (!selected) return [];
+
     const active = numbered(draft).find((part) => part.start === cursor);
     if (
       !active ||
@@ -352,6 +408,7 @@ export class Composer extends CustomEditor {
     ) {
       return [];
     }
+
     const height = Math.max(
       1,
       Math.min(12, Math.floor(this.tui.terminal.rows * 0.3)),
@@ -362,6 +419,7 @@ export class Composer extends CustomEditor {
   override render(width: number) {
     this.width = width;
     if (this.returning === Infinity) this.returning = performance.now() + 150;
+
     if (this.panel instanceof Review) {
       const rows = this.panel.render(width, 1);
       if (this.alert) {
@@ -371,23 +429,28 @@ export class Composer extends CustomEditor {
       }
       return [...rows, this.renderBottomBorder(width, 0)];
     }
+
     const layout = this.geometry();
     const {cursor} = this.editing.current;
     const {row} = layout.position(cursor);
+
     const max = Math.max(5, Math.floor(this.tui.terminal.rows * 0.3));
     this.visible = Math.min(max, layout.height);
     this.first = Math.max(
       0,
       Math.min(this.first, layout.height - this.visible),
     );
+
     // Keep the next click on the row the user saw, even after clearing the selection.
     if (this.scrolled !== layout) {
       this.first = Math.max(row - this.visible + 1, Math.min(this.first, row));
     }
+
     const above =
       this.panel?.render(width, this.focused, this.visible + 2) ??
       this.above(width);
     this.menuStart = above.length + 1;
+
     if (this.menu.active) {
       above.push(
         this.ctx.ui.theme.fg("borderMuted", "─".repeat(width)),
@@ -395,6 +458,7 @@ export class Composer extends CustomEditor {
       );
     }
     this.top = above.length;
+
     this.selection.update(
       {
         layout,
@@ -409,9 +473,11 @@ export class Composer extends CustomEditor {
       },
       this.panel?.surface,
     );
+
     if (this.panel && !this.getText() && !this.border.indicator) {
       return [...above, this.renderBottomBorder(width, 0)];
     }
+
     return [
       ...above,
       this.border.render(
@@ -435,6 +501,8 @@ export class Composer extends CustomEditor {
     ];
   }
 
+  // ─── Mouse ───
+
   private clearHover() {
     if (!this.border.hover) return;
     this.border.hover = undefined;
@@ -451,15 +519,19 @@ export class Composer extends CustomEditor {
     if (this.border.hover && (event.type !== "move" || event.y !== this.top)) {
       this.dismissHover();
     }
+
     if (this.loading === "external") return {handled: true};
     if (event.type === "press" || event.type === "click") {
       this.editingKeys.cancelJump();
       this.returning = undefined;
     }
+
     if (this.panel instanceof Review) return this.panel.handleMouse(event);
+
     const y = event.y - this.top;
     const selection = this.selection.handleMouse(event);
     if (selection) return selection;
+
     if (this.panel) {
       if (y < 0 || this.editing.current.draft.length === 0) {
         return this.panel.handleMouse(event);
@@ -467,9 +539,11 @@ export class Composer extends CustomEditor {
       if (y === 0 || event.type !== "click" || event.button !== "left") return;
       this.closePanel();
     }
+
     if (y < 0 && event.y >= this.menuStart) {
       return this.menu.handleMouse({...event, y: event.y - this.menuStart});
     }
+
     return this.draftMouse(event, y);
   }
 
@@ -489,9 +563,11 @@ export class Composer extends CustomEditor {
       }
       return {handled: true, render: changed};
     }
+
     if (event.type !== "click" || event.button !== "left" || this.loading) {
       return;
     }
+
     if (action) this.button(action);
     else if (y > 0 && y <= this.visible) this.clickDraft(event.x, y - 1);
     return {handled: true, focus: true};
@@ -501,6 +577,7 @@ export class Composer extends CustomEditor {
     const layout = this.geometry();
     const row = this.first + visibleRow;
     const cursor = layout.offset(row, column);
+
     const margin = Math.min(2, Math.floor(this.visible / 3));
     if (
       row !== layout.position(this.editing.current.cursor).row &&
@@ -510,6 +587,7 @@ export class Composer extends CustomEditor {
     ) {
       this.first = row - Math.floor(this.visible / 2);
     }
+
     this.change(() => this.editing.move(cursor));
   }
 
@@ -522,11 +600,14 @@ export class Composer extends CustomEditor {
       this.reviewPaths();
       return;
     }
+
     this.change(() => {
       if (action === "undo") this.editing.undoEdit();
       else this.editing.toggleStash();
     });
   }
+
+  // ─── History and vertical movement ───
 
   private async browse(older: boolean, directory = false) {
     if (this.cycle?.directory !== directory) {
@@ -535,12 +616,15 @@ export class Composer extends CustomEditor {
       this.stopCycling();
       this.cycle = new Cycling(this.prompts, original, directory);
     }
+
     const cycle = this.cycle;
     this.menu.cancel();
+
     const s = await cycle.step(older);
     if (this.cycle !== cycle) return;
     if (cycle.finished) this.cycle = undefined;
     if (!s) return;
+
     this.resetHints();
     this.editing.browse(s, cycle.original);
     this.onChange?.(this.getText());
@@ -565,6 +649,7 @@ export class Composer extends CustomEditor {
   search() {
     if (this.closed || this.panel || this.loading) return;
     const {draft} = this.editing.current;
+
     this.openPanel(
       new Picker(
         this.tui,
@@ -576,6 +661,7 @@ export class Composer extends CustomEditor {
         (result) => {
           this.closePanel();
           if (!result || this.closed) return;
+
           if (draft !== this.editing.current.draft) {
             this.report("Draft changed. Reopen history to choose a message.");
             return;
@@ -595,6 +681,7 @@ export class Composer extends CustomEditor {
     const {row, column} = layout.position(cursor);
     const older = direction < 0;
     const edge = older ? row === 0 : row === layout.height - 1;
+
     if (!page && edge) {
       if (this.cycle || (older && cursor === 0)) {
         void this.browse(older, this.cycle?.directory).catch((error: unknown) =>
@@ -607,17 +694,22 @@ export class Composer extends CustomEditor {
       }
       return;
     }
+
     const goal = this.column ?? column;
     const target = row + direction * (page ? this.visible : 1);
     this.change(() => this.editing.move(layout.offset(target, goal)));
     this.column = goal;
   }
 
+  // ─── Submission ───
+
   private send(text: string, follow: boolean) {
     if (!text || !this.onSubmit) return;
+
     const handler = follow
       ? this.actionHandlers.get("app.message.followUp")
       : undefined;
+
     const {draft} = this.editing.current;
     this.change(() => this.editing.reset());
     this.outgoing = {text, draft, follow: !!handler};
@@ -631,6 +723,7 @@ export class Composer extends CustomEditor {
 
   private submit(follow: boolean) {
     if (this.disableSubmit) return;
+
     const original = this.editing.current;
     const {draft} = original;
     const missing = numbered(draft).find(
@@ -642,6 +735,7 @@ export class Composer extends CustomEditor {
       );
       return;
     }
+
     const text = plain(draft, true).trim();
     if (
       draft.every((part) => typeof part === "string" || part.type !== "image")
@@ -649,6 +743,7 @@ export class Composer extends CustomEditor {
       this.send(text, follow);
       return;
     }
+
     this.stopCycling();
     this.serialize(async () => {
       const message = await this.submissions.prepare(draft);
@@ -663,12 +758,15 @@ export class Composer extends CustomEditor {
     });
   }
 
+  // ─── Asynchronous changes ───
+
   private serialize(
     run: () => Promise<void>,
     mode: "input" | "external" = "input",
   ) {
     this.loading = mode;
     this.menu.cancel();
+
     void run().then(
       () => this.resume(),
       (error: unknown) => {
@@ -681,6 +779,7 @@ export class Composer extends CustomEditor {
   private resume(failed = false) {
     this.loading = undefined;
     if (this.closed) return;
+
     const pending = this.deferredKeys.splice(0);
     for (const key of pending) {
       if (
@@ -692,6 +791,7 @@ export class Composer extends CustomEditor {
       }
       this.key(key);
     }
+
     this.tui.requestRender();
   }
 
@@ -700,6 +800,7 @@ export class Composer extends CustomEditor {
     this.serialize(async () => {
       const edit = await externalEdit(original.draft);
       if (this.closed || this.editing.current !== original) return;
+
       // Pi's action returns void and calls setText asynchronously only on
       // success. Scope the import to that call, not the next arbitrary write.
       this.external.run({original, edit}, handler);
@@ -713,6 +814,7 @@ export class Composer extends CustomEditor {
         const draft = await result.apply(selected);
         if (this.closed) return;
         this.closePanel();
+
         if (this.editing.current !== original) {
           throw new Error("Draft changed. Attachments not applied.");
         }
@@ -721,6 +823,7 @@ export class Composer extends CustomEditor {
         }
       }, "external");
     };
+
     this.openPanel(
       new Review(this.tui, this.ctx.ui.theme, this.keys, result.items, finish),
     );
@@ -731,6 +834,7 @@ export class Composer extends CustomEditor {
     this.serialize(async () => {
       const result = await reviewDraft(original.draft, this.ctx.cwd);
       if (this.closed || original !== this.editing.current) return;
+
       if (result.items.length === 0) {
         throw new Error("No local image paths found.");
       }
@@ -751,6 +855,7 @@ export class Composer extends CustomEditor {
       });
       return;
     }
+
     this.serialize(async () => {
       const cwd = this.ctx.cwd;
       let result;
@@ -772,11 +877,13 @@ export class Composer extends CustomEditor {
         }
         throw error;
       }
+
       if (!result) throw new Error("Clipboard is empty.");
       if (this.closed) return;
       if (this.editing.current !== original) {
         throw new Error("Draft changed. Paste again.");
       }
+
       const value = clean(result.text);
       const draft = result.draft?.map((part) =>
         typeof part === "string" ? clean(part) : part,
@@ -787,8 +894,11 @@ export class Composer extends CustomEditor {
     });
   }
 
+  // ─── Keyboard ───
+
   override handleInput(data: string) {
     if (this.closed || isKeyRelease(data)) return;
+
     // ProcessTerminal already delivers individual keys and complete pastes.
     // Only reframe split or combined chunks from other callers.
     if (
@@ -799,18 +909,21 @@ export class Composer extends CustomEditor {
       this.key(data);
       return;
     }
+
     if (this.collecting || data.includes(START)) {
       if (this.collecting && this.keys.matches(data, "app.clear")) {
         this.input.clear();
         this.collecting = false;
         return;
       }
+
       this.input.process(data);
       if (data.lastIndexOf(START) > data.lastIndexOf(END)) {
         this.collecting = true;
       }
       return;
     }
+
     this.key(data);
   }
 
@@ -829,38 +942,45 @@ export class Composer extends CustomEditor {
 
   private key(data: string) {
     if (this.closed || this.loading === "external") return;
+
     // Pi restarts terminal input before drawing the returned draft. Suppress
     // an extra Return from quitting the editor, never ordinary typing.
     if (this.returning !== undefined) {
       if (performance.now() < this.returning && this.confirms(data)) return;
       this.returning = undefined;
     }
+
     if (this.loading) {
       this.deferredKeys.push(data);
       return;
     }
+
     this.alert = "";
     if (this.panel instanceof Review) {
       this.panel.handleInput(data);
       this.tui.requestRender();
       return;
     }
+
     const copy = (
       ["app.message.copy", "tui.input.copy", "app.clear"] as const
     ).some((key) => this.keys.matches(data, key));
     const copied = copy && this.selection.copy();
     this.selection.clear();
     if (copied) return;
+
     this.scrolled = undefined;
     if (this.panel) {
       this.panel.handleInput(data);
       return;
     }
+
     if (data.startsWith(START)) {
       const text = pasteText(data.slice(START.length, -END.length));
       if (text) this.paste(text);
       return;
     }
+
     const jump = this.editingKeys.takeJump(data, this.keys);
     if (jump !== undefined) {
       if (jump !== "cancel") {
@@ -868,10 +988,12 @@ export class Composer extends CustomEditor {
       }
       return;
     }
+
     if (this.onExtensionShortcut?.(data)) {
       this.editing.dismiss();
       return;
     }
+
     const menu = this.menu.handleInput(data);
     if (
       menu === "none" &&
@@ -880,6 +1002,7 @@ export class Composer extends CustomEditor {
       this.paste();
       return;
     }
+
     this.editing.dismiss();
     if (menu === "handled") return;
     this.dispatchKey(data, menu === "submit");
@@ -896,16 +1019,20 @@ export class Composer extends CustomEditor {
       this.editKey(data);
       return;
     }
+
     if (command || follow) {
       this.submit(follow);
       return;
     }
+
     const older = this.keys.matches(data, "tui.editor.historyPrevious");
     if (older || this.keys.matches(data, "tui.editor.historyNext")) {
       void this.browse(older).catch((error: unknown) => this.report(error));
       return;
     }
+
     if (this.appKey(data)) return;
+
     const action = composerShortcut(data, this.keys);
     if (action === "previousPrompt" || action === "nextPrompt") {
       // Apply typing and Enter to the recalled draft, even on a cold scan.
@@ -921,11 +1048,13 @@ export class Composer extends CustomEditor {
       interrupt?.();
       return true;
     }
+
     if (this.keys.matches(data, "app.exit") && !this.getText()) {
       const exit = this.onCtrlD ?? this.actionHandlers.get("app.exit");
       exit?.();
       return true;
     }
+
     for (const [key, handler] of this.actionHandlers) {
       if (key === "app.exit" || !this.keys.matches(data, key)) continue;
       if (key === "app.editor.external") {
@@ -944,6 +1073,7 @@ export class Composer extends CustomEditor {
       void this.menu.update(true).catch((error: unknown) => this.report(error));
       return;
     }
+
     const action = enter(data, keys, this.editing);
     if (action === "submit") this.submit(false);
     else if (action === "newline") {

@@ -49,8 +49,10 @@ export class Editing {
   current: State = {draft: [], cursor: 0};
   private readonly undoStates: State[] = [];
   private readonly kills: Draft[] = [];
+  /** Kind of the last edit. Repeated edits of one kind share an Undo step. */
   private last?: Change;
   private yankIndex = 0;
+  /** Long paste that pasting again expands. */
   private repeat?: string;
 
   get cleared() {
@@ -111,6 +113,7 @@ export class Editing {
   toggleStash() {
     const {draft, cursor, stash, selected} = this.current;
     if (!stash && draft.length === 0) return;
+
     this.save(this.current);
     if (stash) {
       this.current =
@@ -120,6 +123,7 @@ export class Editing {
     } else {
       this.current = {draft: [], cursor: 0, stash: {draft, cursor, selected}};
     }
+
     this.last = undefined;
     this.dismiss();
   }
@@ -148,6 +152,7 @@ export class Editing {
       if (backwards) return lineBoundary(text.slice(0, cursor), true);
       return cursor + lineBoundary(text.slice(cursor), false);
     }
+
     const adjacent = backwards
       ? slice(draft, 0, cursor).at(-1)
       : slice(draft, cursor)[0];
@@ -155,6 +160,7 @@ export class Editing {
     if (typeof adjacent !== "string") return cursor + (backwards ? -1 : 1);
     const base = backwards ? cursor - adjacent.length : cursor;
     if (kind === "word") return base + wordBoundary(adjacent, backwards);
+
     const spans = graphemes.segment(adjacent);
     if (backwards) {
       return base + (spans.containing(adjacent.length - 1)?.index ?? 0);
@@ -166,6 +172,7 @@ export class Editing {
     const {draft, cursor} = this.current;
     let at = 0;
     let target = cursor;
+
     for (const part of draft) {
       if (typeof part !== "string") {
         at++;
@@ -181,6 +188,7 @@ export class Editing {
       }
       at += part.length;
     }
+
     this.move(target);
   }
 
@@ -190,11 +198,13 @@ export class Editing {
       this.apply(replace(draft, cursor, cursor + 1, []));
       return;
     }
+
     let target = this.boundary(kind, backwards);
     if (target === cursor && kind === "line") {
       target = this.boundary("char", backwards);
     }
     if (target === cursor) return;
+
     const start = Math.min(cursor, target);
     const stop = Math.max(cursor, target);
     const next = replace(draft, start, stop, []);
@@ -202,11 +212,13 @@ export class Editing {
       this.apply(next);
       return;
     }
+
     const action = backwards ? "killLeft" : "killRight";
     const removed = slice(draft, start, stop);
     const prior = this.last === action ? this.kills.shift() : undefined;
     let killed = removed;
     if (prior) killed = backwards ? join(removed, prior) : join(prior, removed);
+
     this.kills.unshift(killed);
     if (this.kills.length > 20) this.kills.pop();
     this.apply(next, action);
@@ -214,6 +226,7 @@ export class Editing {
 
   yankEdit(cycle: boolean) {
     if (this.kills.length === 0 || (cycle && this.last !== "yank")) return;
+
     const {draft, cursor} = this.current;
     const start = cycle
       ? cursor - size(this.kills[this.yankIndex] ?? [])
@@ -239,10 +252,12 @@ export class Editing {
     const {draft, cursor} = this.current;
     if (images) {
       if (text) this.insert([text]);
+
       const left = slice(draft, 0, cursor);
       const right = slice(draft, cursor);
       const before = isImage(left.at(-1)) && isImage(images[0]) ? [" "] : [];
       const after = isImage(right[0]) && isImage(images.at(-1)) ? [" "] : [];
+
       this.apply({
         draft: join(left, before, images, after, right),
         cursor: cursor + before.length + size(images),

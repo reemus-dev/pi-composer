@@ -19,17 +19,22 @@ export type Surface = {
   copyTarget?: {row: number; left: number; right: number};
 };
 
-// Pi reports click counts on captured surfaces, but can't select their source.
+/**
+ * Expands a click to a word or line. Pi reports click counts on captured
+ * surfaces, but can't select their source.
+ */
 function expand(layout: Layout, cell: Range, clicks: number): Range {
   if (cell.start === cell.end) return cell;
   const text = layout.draft
     .map((part) => (typeof part === "string" ? part : "\uFFFC"))
     .join("");
+
   if (clicks === 2) {
     const word = words.segment(text).containing(cell.start);
     if (!word || word.segment.endsWith("\n")) return cell;
     return {start: word.index, end: word.index + word.segment.length};
   }
+
   const start = text.slice(0, cell.start).lastIndexOf("\n") + 1;
   const newline = text.indexOf("\n", cell.start);
   const end = newline === -1 ? text.length : newline;
@@ -59,6 +64,7 @@ export class Selection {
     this.draft = draft;
     this.preview = preview;
     if (!this.drag) return;
+
     const layout = this.drag.surface.layout;
     if (layout === draft.layout) this.drag.surface = draft;
     else if (preview && layout === preview.layout) this.drag.surface = preview;
@@ -78,6 +84,7 @@ export class Selection {
     ) {
       return false;
     }
+
     const {start, end} = drag.range;
     void copyDraft(() => slice(drag.surface.layout.draft, start, end)).then(
       () => tui.flash("Copied!"),
@@ -91,6 +98,7 @@ export class Selection {
     const copy = this.preview?.copyTarget;
     if (copy && y === copy.row && x >= copy.left && x < copy.right) return;
     this.clear();
+
     const surface = this.draft && y >= this.draft.y ? this.draft : this.preview;
     if (
       !surface ||
@@ -101,9 +109,11 @@ export class Selection {
     ) {
       return;
     }
+
     surface.onSelect?.();
     const row = surface.first + y - surface.y;
     const cell = surface.layout.cell(row, x - surface.x);
+
     if (type === "click") {
       const range = expand(surface.layout, cell, clicks);
       if (range.end > range.start) {
@@ -112,6 +122,7 @@ export class Selection {
       }
       return {handled: true, render: true};
     }
+
     this.drag = {surface, anchor: {x, y, row, cell}};
     return {capture: true};
   }
@@ -124,6 +135,7 @@ export class Selection {
     }
     const drag = this.drag;
     if (!drag?.anchor || (type !== "drag" && type !== "release")) return;
+
     clearTimeout(this.timer);
     this.extend(x, y, type);
     if (type === "release") {
@@ -143,6 +155,7 @@ export class Selection {
     const {surface: view, anchor} = drag;
     const last = view.height - 1;
     const relative = y - view.y;
+
     // Only vertical movement starts scrolling. Once scrolling, either edge
     // can bring the anchor back into view, even after it leaves the screen.
     let direction = 0;
@@ -152,15 +165,18 @@ export class Selection {
         direction = 1;
       }
     }
+
     if (phase === "scroll" && direction) {
       view.first += direction;
       view.scroll(view.first);
       this.tui.requestRender();
     }
+
     const row = view.first + Math.max(0, Math.min(relative, last));
     let column = x - view.x;
     if (relative < 0) column = -1;
     if (relative > last) column = Infinity;
+
     const focus = view.layout.cell(row, column);
     const start = Math.min(anchor.cell.start, focus.start);
     const end = Math.max(anchor.cell.end, focus.end);

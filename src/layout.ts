@@ -11,11 +11,13 @@ import {type Chip, type Draft, numbered, size} from "./draft.js";
 import {graphemes} from "./text.js";
 
 type Stop = {
+  /** Offset in the draft, where a chip counts as one. */
   offset: number;
   column: number;
   text: string;
   chip?: Chip["type"];
   match?: boolean;
+  /** Offset in the labelled text, where a chip counts as its whole label. */
   source: number;
 };
 
@@ -37,7 +39,10 @@ function field(value: unknown, key: string): unknown {
     : undefined;
 }
 
-// [UNTIL] Pi exposes the terminal background, reuse the report behind theme.colors.
+/**
+ * [UNTIL] Pi exposes the terminal background. This reuses the report behind
+ * `theme.colors`.
+ */
 function terminalBackground(resolved: unknown) {
   const bg = field(field(resolved, "terminal"), "background");
   const r = field(bg, "r");
@@ -53,17 +58,20 @@ function paint(stop: Stop, active: boolean, selected: boolean, theme: Theme) {
     if (active) return renderFakeCursor(stop.text || " ");
     return stop.match ? theme.bold(theme.fg("accent", stop.text)) : stop.text;
   }
+
   const fg = stop.chip === "missing" ? "error" : "accent";
   const {accent, toolPendingBg} = theme.colors;
   const base = terminalBackground(theme["resolvedColors"]) ?? toolPendingBg;
   const bg = mixColors(base, accent, 0.05, "srgb");
   const style = (text: string) => theme.style(text, {fg, bg, bold: true});
+
   // Pi suppresses the fake caret only when it immediately follows CURSOR_MARKER.
   if (active && !selected) {
     return (
       renderFakeCursor(style(stop.text.slice(0, 1))) + style(stop.text.slice(1))
     );
   }
+
   const chip = style(stop.text);
   // Keep the whole chip selected even when Pi hides the fake cursor for hardware cursors.
   return (active && selected) || stop.match ? theme.inverse(chip) : chip;
@@ -109,11 +117,13 @@ export class Layout {
       if (column + cells > limit && !boundary && wordStart > 0) wrap(wordStart);
       // A separator can use the cursor cell instead of indenting the next row.
       if (column + cells > (text === " " ? width : limit)) wrap();
+
       const source = offset + labelOffset;
       const stop: Stop = {offset, column, text, chip, source};
       if (match) {
         stop.match = source < match.end && source + sourceLength > match.start;
       }
+
       row.push(stop);
       column += cells;
       if (boundary) wordStart = row.length;
@@ -126,12 +136,14 @@ export class Layout {
         labelOffset += text.length - 1;
         continue;
       }
+
       for (const {segment, index} of graphemes.segment(part)) {
         const offset = start + index;
         if (segment.endsWith("\n")) {
           finish(offset);
           continue;
         }
+
         const glyph =
           segment === "\t"
             ? " ".repeat(Math.min(4, limit))
@@ -142,6 +154,7 @@ export class Layout {
         } else append(offset, glyph, cells, segment.length);
       }
     }
+
     finish(size(draft));
   }
 
@@ -178,15 +191,17 @@ export class Layout {
     return (line.findLast((stop) => stop.column <= column) ?? line[0]!).offset;
   }
 
-  // A drag selects whole graphemes and chips, not their displayed cells.
+  /** A drag selects whole graphemes and chips, not their displayed cells. */
   cell(row: number, column: number): Range {
     const line = this.rows[row]!;
     const index = line.findLastIndex((stop) => stop.column <= column);
     if (index < 0) return {start: line[0]!.offset, end: line[0]!.offset};
     const stop = line[index]!;
+
     const start = stop.offset;
     const end =
       line[index + 1]?.offset ?? this.rows[row + 1]?.[0]?.offset ?? start;
+
     if (!stop.text) return {start, end: start};
     // A soft wrap leaves unused cells after the last glyph, not more of it.
     if (

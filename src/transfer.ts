@@ -26,6 +26,8 @@ export function pasteText(text: string) {
   );
 }
 
+// ─── Attachment choices ───
+
 type Span = {start: number; end: number; part: Chip};
 
 function substitute(text: string, spans: Span[]) {
@@ -41,13 +43,16 @@ function substitute(text: string, spans: Span[]) {
   return join(parts, [text.slice(at)]);
 }
 
-// Each distinct path gets one checklist row. Load the selected pixels once,
-// even when the same path appears in multiple pastes.
+/**
+ * Gives each distinct path one checklist row and loads its pixels once, even
+ * when the same path appears in multiple pastes.
+ */
 function choices(
   paths: Candidate[],
   build: (selected: ReadonlyMap<string, Picture>) => Draft,
 ) {
   const items = [...new Map(paths.map((item) => [item.path, item])).values()];
+
   return {
     items,
     literal: () => build(new Map()),
@@ -56,6 +61,7 @@ function choices(
       if (chosen.reduce((sum, item) => sum + item.size, 0) > MAX_IMAGE_BYTES) {
         throw new RangeError("Select fewer images (50 MiB maximum).");
       }
+
       const pictures = new Map<string, Picture>();
       for (const item of chosen) pictures.set(item.path, await item.load());
       return build(pictures);
@@ -84,6 +90,7 @@ export async function reviewDraft(draft: Draft, cwd: string) {
     const paths = text.includes(".") ? await candidates(text, cwd) : [];
     blocks.push({part, text, paths});
   }
+
   return choices(
     blocks.flatMap((block) => block.paths),
     (selected) => {
@@ -94,6 +101,7 @@ export async function reviewDraft(draft: Draft, cwd: string) {
           parts.push(part);
           continue;
         }
+
         // Keep long fragments on either side of an attachment collapsed.
         for (const piece of substitute(text, spans)) {
           if (
@@ -109,6 +117,8 @@ export async function reviewDraft(draft: Draft, cwd: string) {
     },
   );
 }
+
+// ─── External editor ───
 
 function unchangedPastes(draft: Draft, before: string, after: string) {
   const spans: Span[] = [];
@@ -127,8 +137,11 @@ function unchangedPastes(draft: Draft, before: string, after: string) {
   return spans;
 }
 
-// Skip file reads inside existing links and unchanged collapsed pastes. Keep
-// UTF-16 offsets intact so checklist choices apply to the original text.
+/**
+ * Masks existing links and unchanged collapsed pastes to skip file reads inside
+ * them. UTF-16 offsets stay intact, so checklist choices apply to the original
+ * text.
+ */
 function outside(text: string, spans: Span[]) {
   let masked = "";
   let at = 0;
@@ -142,8 +155,12 @@ function outside(text: string, spans: Span[]) {
 
 type References = Map<string, Map<string, Chip>>;
 
-// Match our own Markdown links, including destinations without angle brackets.
-// A changed destination is a new path to review, never proof of identity.
+/**
+ * Matches Composer's own Markdown links, including destinations without angle
+ * brackets.
+ *
+ * A changed destination is a new path to review, never proof of identity.
+ */
 function links(value: string, refs: References) {
   const fixed: Span[] = [];
   const changed: number[] = [];
@@ -151,10 +168,12 @@ function links(value: string, refs: References) {
     /(!\[(?:Image|missing image) \d+(?: attached)*\])\((?:<([^>\n]*)>|([^()\n]*))\)/gu;
   let text = "";
   let at = 0;
+
   for (const match of value.matchAll(link)) {
     const known = refs.get(match[1]!);
     const path = match[2] ?? match[3] ?? "";
     if (!known || /^(?:[a-z][\w+.-]*:|\/\/|#)/iu.test(path)) continue;
+
     text += value.slice(at, match.index);
     const part = known.get(path);
     if (part) {
@@ -170,16 +189,20 @@ function links(value: string, refs: References) {
     }
     at = match.index + match[0].length;
   }
+
   return {text: text + value.slice(at), fixed, changed};
 }
 
-// Pi edits Markdown. A link distinguishes the captured image from a literal
-// path, even if the file changes while the editor is open.
+/**
+ * Pi edits Markdown. A link distinguishes the captured image from a literal
+ * path, even if the file changes while the editor is open.
+ */
 export async function externalEdit(draft: Draft) {
   const refs: References = new Map();
   const literal = plain(draft, true);
   const labels = new Map<string, string>();
   let text = "";
+
   for (const {part, number, text: label} of numbered(draft)) {
     if (typeof part === "string") text += part;
     else if (part.type === "paste") text += part.text;
@@ -191,17 +214,21 @@ export async function externalEdit(draft: Draft) {
         if (part.type === "image" && /[<>\p{Cc}]/u.test(path)) {
           path = await snapshotPath(part);
         }
+
         let name = `!${label}`;
         while (literal.includes(name)) name = name.replace("]", " attached]");
+
         const known = refs.get(name) ?? new Map<string, Chip>();
         known.set(path, part);
         refs.set(name, known);
+
         ref = `${name}(<${path}>)`;
         labels.set(key, ref);
       }
       text += ref;
     }
   }
+
   return {
     // Pi strips one terminal newline, including on quit without saving.
     text: text + "\n",
@@ -209,6 +236,7 @@ export async function externalEdit(draft: Draft) {
       if (text === result) return;
       const {text: value, fixed, changed} = links(safeText(result), refs);
       fixed.push(...unchangedPastes(draft, text, value));
+
       const original = value.indexOf(text);
       const addedPath = ({start, end}: {start: number; end: number}) => {
         if (changed.includes(start)) return true;
@@ -220,14 +248,17 @@ export async function externalEdit(draft: Draft) {
       for await (const copy of copies(outside(value, fixed))) {
         if (addedPath(copy)) fixed.push(copy);
       }
+
       const added = (await candidates(outside(value, fixed), cwd)).filter(
         addedPath,
       );
+
       for (const start of changed) {
         if (![...fixed, ...added].some((item) => item.start === start)) {
           fixed.push({start, end: start, part: {type: "missing"}});
         }
       }
+
       return choices(added, (selected) =>
         substitute(value, [...fixed, ...references(added, selected)]),
       );

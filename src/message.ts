@@ -24,12 +24,17 @@ import {
 } from "./draft.js";
 import {imagePath} from "./paths.js";
 
+// ─── Generated path lists ───
+
 const HEADER = "\n\nImage paths (Pi Composer):\n";
+/** Notes Pi appends when it resizes, converts or omits images. */
 const NOTES =
   /(?:\n\n\[Image(?: omitted: [^\n]+| converted from [^\n]+|: original \d+x\d+, displayed at [^\n]+)\](?:\n\[Image[^\n]*\])*)$/u;
 const IMAGE = /\[Image (\d+)\]/gu;
+/** Temporary identifier that ties queued text to its submission. */
 const RECEIPT = /\[composer:([a-f0-9-]{36})\]/gu;
 
+/** Source path of each numbered occurrence of an image label. */
 type Locations = Map<number, string>;
 
 function locations(text: string) {
@@ -37,15 +42,18 @@ function locations(text: string) {
   if (boundary < 0) return;
   const body = text.slice(0, boundary);
   if (!body.includes("[Image 1]")) return;
+
   const entries: Locations[] = [];
   for (const line of text.slice(boundary + HEADER.length).split("\n")) {
     const match =
       /^Image (\d+)(?: \(occurrences? (\d+(?:,\d+)*)\))?: (.+)$/u.exec(line);
     if (!match?.[3]) return;
+
     const id = Number(match[1]);
     if (id === entries.length + 1) entries.push(new Map());
     const paths = entries[id - 1];
     if (!paths || id !== entries.length) return;
+
     for (const occurrence of (match[2] ?? "1").split(",").map(Number)) {
       if (
         !Number.isSafeInteger(occurrence) ||
@@ -57,10 +65,14 @@ function locations(text: string) {
       paths.set(occurrence, match[3]);
     }
   }
+
   return {body, entries};
 }
 
-// Hide only Composer's path list. Keep Pi's wording and leave warnings unstyled.
+/**
+ * Hides Composer's path list. Pi's notes keep their wording, and warnings stay
+ * unstyled.
+ */
 export function visiblePrompt(text: string, hasImages: boolean, theme?: Theme) {
   if (
     !text.includes(HEADER) ||
@@ -68,9 +80,11 @@ export function visiblePrompt(text: string, hasImages: boolean, theme?: Theme) {
   ) {
     return text;
   }
+
   const note = NOTES.exec(text)?.[0];
   const footer = locations(note ? text.slice(0, -note.length) : text);
   if (!footer) return text;
+
   if (!note) return footer.body;
   return (
     footer.body +
@@ -81,7 +95,12 @@ export function visiblePrompt(text: string, hasImages: boolean, theme?: Theme) {
   );
 }
 
-// Without reliable inline positions, keep the text and append the chips.
+// ─── Recorded messages ───
+
+/**
+ * Keeps the text and appends the chips, for messages without reliable inline
+ * positions.
+ */
 function appendImages(
   body: string,
   images: readonly Picture[],
@@ -97,16 +116,22 @@ function appendImages(
   return join(result);
 }
 
-// pi-paster listed its nonconsecutive placeholder IDs in reading order.
-// Only a complete, unambiguous mapping identifies the generated lines.
+/**
+ * Reads messages from pi-paster, which listed its nonconsecutive placeholder
+ * IDs in reading order.
+ *
+ * Only a complete, unambiguous mapping identifies the generated lines.
+ */
 function paster(text: string, images: readonly Picture[]) {
   const header = "\n\nAttached image paths:\n";
   const at = text.lastIndexOf(header);
   if (at < 0) return;
+
   const lines = text.slice(at + header.length).split("\n");
   const body = text.slice(0, at);
   const labels = [...body.matchAll(/\[#image \d+\]/gu)];
   if (lines.length !== labels.length) return;
+
   const complete = labels.length === images.length;
   const parts: Part[] = [];
   let start = 0;
@@ -115,6 +140,7 @@ function paster(text: string, images: readonly Picture[]) {
     const line = lines[i];
     const image = images[i];
     if (!line?.startsWith(prefix) || line.length === prefix.length) return;
+
     parts.push(
       body.slice(start, label.index),
       complete && image?.data
@@ -123,6 +149,7 @@ function paster(text: string, images: readonly Picture[]) {
     );
     start = label.index + label[0].length;
   }
+
   return join(parts, [body.slice(start)]);
 }
 
@@ -137,12 +164,15 @@ export function recorded(text: string, images: readonly Picture[]): Draft {
   const note = NOTES.exec(text)?.[0];
   const missing = note?.match(/\[Image omitted:/gu)?.length ?? 0;
   if (images.length === 0 && !missing) return join([invocation(text)]);
+
   const clean = invocation(note ? text.slice(0, -note.length) : text);
   const footer = locations(clean);
   const known = missing ? [] : images;
   if (footer) return restore(footer.body, footer.entries, known);
+
   const legacy = paster(clean, known);
   if (legacy) return legacy;
+
   return images.length > 0
     ? appendImages(clean, images, missing)
     : join([invocation(text)]);
@@ -157,14 +187,17 @@ function restore(
   const result: Part[] = [];
   const occurrences = new Map<number, number>();
   let at = 0;
+
   for (const match of body.matchAll(IMAGE)) {
     const id = Number(match[1]);
     const count = (occurrences.get(id) ?? 0) + 1;
     occurrences.set(id, count);
+
     const entry = entries[id - 1];
     const path = entry?.get(count);
     if (!entry || !path) continue;
     entry.delete(count);
+
     const picture = images[id - 1];
     result.push(
       body.slice(at, match.index),
@@ -172,6 +205,7 @@ function restore(
     );
     at = match.index + match[0].length;
   }
+
   result.push(body.slice(at));
   for (const entry of entries) {
     if (entry.size > 0) result.push(" ", {type: "missing"});
@@ -179,12 +213,15 @@ function restore(
   return join(result);
 }
 
+// ─── Outgoing prompts ───
+
 function withPaths(draft: Draft, paths: string[]) {
   // A literal label can span text and several expanded pastes. Count it in
   // the final body, but mark only offsets that came from real references.
   let body = "";
   const references = new Map<number, string>();
   const positions: {count: number; paths: Map<string, number[]>}[] = [];
+
   for (const {part, text, number} of numbered(draft)) {
     if (typeof part === "string") body += part;
     else if (part.type === "paste") body += part.text;
@@ -198,16 +235,19 @@ function withPaths(draft: Draft, paths: string[]) {
       }
     }
   }
+
   for (const match of body.matchAll(IMAGE)) {
     const position = positions[Number(match[1]) - 1];
     if (!position) continue;
     position.count++;
+
     const path = references.get(match.index);
     if (!path) continue;
     const real = position.paths.get(path) ?? [];
     real.push(position.count);
     position.paths.set(path, real);
   }
+
   const lines: string[] = [];
   for (const [i, position] of positions.entries()) {
     for (const [path, real] of position.paths) {
@@ -219,11 +259,16 @@ function withPaths(draft: Draft, paths: string[]) {
       lines.push(`Image ${i + 1}${which}: ${path}`);
     }
   }
+
   return body.trim() + HEADER + lines.join("\n");
 }
 
-// [UNTIL] Pi exposes its interactive commands via getCommands(). Check this
-// list against setupEditorSubmitHandler when updating Pi.
+/**
+ * Pi's interactive commands, which `getCommands()` leaves out.
+ *
+ * [UNTIL] Pi exposes them there. When updating Pi, check this list against
+ * `setupEditorSubmitHandler`, then update the version in `imageCommand`.
+ */
 const BUILTINS = new Set(
   `settings model tree thinking scoped-models export import share bug copy name
   session changelog hotkeys fork clone trust login logout new compact resume
@@ -238,6 +283,10 @@ function imageCommand(
   // Extension dispatch splits on a literal space, templates on any whitespace.
   const dispatch = text.slice(1).split(" ", 1)[0];
   const command = available.find((entry) => entry.name === name);
+
+  // `BUILTINS` is only checked against this Pi version. In any other, an unknown
+  // name could be a new built-in command, which can't take images. A name with a
+  // slash is a path.
   if (
     BUILTINS.has(name) ||
     available.some(
@@ -249,13 +298,18 @@ function imageCommand(
   ) {
     throw new Error("Send images with a message, skill or prompt template.");
   }
+
   if (command?.source === "skill" && dispatch !== name) return;
   return command;
 }
 
-// Pi expands skills after input, keeping the entire argument intact. Templates
-// split arguments on whitespace and can reorder or drop them. Only substitute a
-// single whole-message slot, before numbering the chips and adding the paths.
+/**
+ * Fills in a template before the chips are numbered and the paths are added.
+ *
+ * Pi expands skills and templates after input. Skills keep their argument
+ * intact, but templates split it on whitespace and can reorder or drop parts,
+ * so images need a template with a single whole-message slot.
+ */
 async function promptDraft(
   draft: Draft,
   commands: ExtensionAPI["getCommands"],
@@ -264,20 +318,26 @@ async function promptDraft(
   if (text.startsWith("!")) {
     throw new Error("Shell commands cannot include images.");
   }
+
   const name = /^\/(\S+)/u.exec(text)?.[1];
   if (!name) return draft;
+
   const available = commands();
   const command = imageCommand(text, name, available);
   if (!command) return draft;
+
   const first = draft[0];
   const prefix =
     typeof first === "string" ? /^\s*\/\S+\s+/u.exec(first)?.[0] : undefined;
   if (!prefix) throw new Error("Put a space after the command name.");
+
   const args = slice(draft, prefix.length);
   if (command.source === "skill") return join([`/${name} `], args);
+
   const template = stripFrontmatter(
     await readFile(command.sourceInfo.path, "utf8"),
   );
+
   const slots = template.match(/\$(?:@|ARGUMENTS|\d+|\{)/gu);
   const slot = slots?.[0];
   if (slots?.length !== 1 || (slot !== "$@" && slot !== "$ARGUMENTS")) {
@@ -285,10 +345,12 @@ async function promptDraft(
       "Images need a template with one $@ or $ARGUMENTS placeholder.",
     );
   }
+
   const at = template.indexOf(slot);
   const expanded = join([template.slice(0, at)], args, [
     template.slice(at + slot.length),
   ]);
+
   const next = /^\/(\S+)/u.exec(plain(expanded, true).trimStart())?.[1];
   if (
     next &&
@@ -298,6 +360,7 @@ async function promptDraft(
   ) {
     throw new Error("Nested prompts cannot include images.");
   }
+
   return expanded;
 }
 
@@ -315,19 +378,27 @@ function hasExpander(value: unknown): value is {
   );
 }
 
-// A compaction flush can start several inputs before the first run. Predict
-// expansions only for matching. Never replace Pi's text-only submission.
+/**
+ * Predicts how Pi will expand `text`, because a compaction flush can start
+ * several inputs before the first run.
+ *
+ * The result is only for matching. Pi's own text-only submission stays as it
+ * is.
+ */
 async function expansion(text: string, commands: ExtensionAPI["getCommands"]) {
   const name = /^\/(\S+)/u.exec(text)?.[1];
   if (!name) return;
+
   const command = commands().find((c) => c.name === name);
   if (command?.source === "skill" && text.startsWith(`/${name} `)) {
     return `/${name} ${text.slice(name.length + 2).trim()}`.trimEnd();
   }
+
   if (command?.source !== "prompt") return;
   const path = pathJoin(getPackageDir(), "dist/core/prompt-templates.js");
   const module: unknown = await import(pathToFileURL(path).href);
   if (!hasExpander(module)) return;
+
   const content = stripFrontmatter(
     await readFile(command.sourceInfo.path, "utf8"),
   );
@@ -335,14 +406,18 @@ async function expansion(text: string, commands: ExtensionAPI["getCommands"]) {
   return typeof expanded === "string" ? expanded : undefined;
 }
 
+// ─── Pending submissions ───
+
 type Prepared = {text: string; draft: Draft; images: Picture[]};
 type Pending = Prepared & {
   raw: string;
   time: number;
   mode: "waiting" | "idle" | "steer" | "followUp" | "recovery";
+  /** Submitted while Pi was busy and not handled directly. */
   held: boolean;
 };
 
+/** Where one submission sits in the text Pi returns from its queue. */
 type Packet = {start: number; end: number; draft: Draft};
 
 function inQueue(item: Pending) {
@@ -374,11 +449,14 @@ function packetRanges(text: string, packet: string) {
     start,
     end: start + packet.length,
   }));
+
   const skill = /^\/skill:(\S+)(?: ([\s\S]+))?$/u.exec(packet);
   if (!skill) return ranges;
+
   const opening = `<skill name="${skill[1]}" location="`;
   const closing = "\n</skill>";
   const suffix = skill[2] ? `\n\n${skill[2]}` : "";
+
   // parseSkillBlock alone can backtrack across other messages to a later
   // closing tag. Bound each candidate before asking Pi to parse it.
   for (const match of text.matchAll(/(?:^|\n\n)(?=<skill name=")/gu)) {
@@ -386,6 +464,7 @@ function packetRanges(text: string, packet: string) {
     if (!text.startsWith(opening, start)) continue;
     const close = text.indexOf(closing, start);
     if (close < 0 || !text.startsWith(suffix, close + closing.length)) continue;
+
     const end = close + closing.length + suffix.length;
     if (
       (end === text.length || text.startsWith("\n\n", end)) &&
@@ -394,11 +473,17 @@ function packetRanges(text: string, packet: string) {
       ranges.push({start, end});
     }
   }
+
   return ranges;
 }
 
-// Pi may hold raw text before input (compaction), or the transformed text
-// afterwards (streaming). The one-use receipt never reaches the transcript.
+/**
+ * Tracks submissions from send to delivery or retrieval, so each keeps its own
+ * attachments.
+ *
+ * Pi may hold raw text before input (compaction), or the transformed text
+ * afterwards (streaming). The one-use receipt never reaches the transcript.
+ */
 export class Submissions {
   private readonly pending = new Map<string, Pending>();
   private readonly consumed = new Set<string>();
@@ -406,7 +491,7 @@ export class Submissions {
 
   constructor(private readonly commands: ExtensionAPI["getCommands"]) {}
 
-  // Reload replaces the extension, but not Pi's queues or their receipts.
+  /** Reload replaces the extension, but not Pi's queues or their receipts. */
   adopt(previous: Submissions) {
     for (const [id, item] of previous.pending) this.pending.set(id, item);
     for (const id of previous.consumed) this.consumed.add(id);
@@ -414,21 +499,26 @@ export class Submissions {
 
   async prepare(draft: Draft) {
     const prompt = await promptDraft(draft, this.commands);
+
     const images: Picture[] = [];
     const sources = new Map<number, Map<string | undefined, Promise<string>>>();
     const paths: Promise<string>[] = [];
+
     for (const {part, number} of numbered(prompt)) {
       if (typeof part === "string" || part.type !== "image") continue;
+
       let group = sources.get(number);
       if (!group) {
         images.push(part);
         group = new Map();
         sources.set(number, group);
       }
+
       const path = group.get(part.path) ?? this.sourcePath(part);
       group.set(part.path, path);
       paths.push(path);
     }
+
     return {text: withPaths(prompt, await Promise.all(paths)), draft, images};
   }
 
@@ -437,6 +527,7 @@ export class Submissions {
     if (/\p{Cc}/u.test(path)) {
       throw new Error("An image path contains a control character.");
     }
+
     // Even a restored compaction batch can refer to earlier contents at any source path.
     for (const other of this.pending.values()) {
       if (
@@ -451,6 +542,7 @@ export class Submissions {
         return imagePath({...image, path: undefined});
       }
     }
+
     return path;
   }
 
@@ -464,12 +556,13 @@ export class Submissions {
       time: Date.now(),
       mode: "waiting",
     });
+
     // Streaming input runs in the submit handler. A compaction flush runs
     // separately, sometimes with the very same streamingBehavior.
     return this.direct.run(id, send, raw);
   }
 
-  // Directory history includes interactive input while it waits in Pi's queue.
+  /** Directory history includes interactive input while it waits in Pi's queue. */
   queued() {
     return [...this.pending.values()].flatMap((item) => {
       if (!inQueue(item) && !(item.mode === "waiting" && item.held)) return [];
@@ -481,8 +574,13 @@ export class Submissions {
     });
   }
 
-  // Pi has no preflight failure event. Idle input supersedes a direct attempt,
-  // but a compaction flush can emit several idle inputs before message_start.
+  /**
+   * Drops submissions that Pi won't deliver and keeps held ones for recovery.
+   *
+   * Pi has no preflight failure event. Idle input supersedes a direct attempt,
+   * but a compaction flush can emit several idle inputs before
+   * `message_start`.
+   */
   release(scope: "idle" | "settled") {
     for (const [id, item] of this.pending) {
       if (
@@ -491,6 +589,7 @@ export class Submissions {
       ) {
         continue;
       }
+
       if (item.held) item.mode = "recovery";
       else this.pending.delete(id);
     }
@@ -505,8 +604,10 @@ export class Submissions {
     ) {
       return;
     }
+
     const command = raw.startsWith("/");
     if (!streamingBehavior && !command) return;
+
     const item: Pending = {
       text: raw,
       raw,
@@ -516,8 +617,10 @@ export class Submissions {
       mode: streamingBehavior ?? "idle",
       held: false,
     };
+
     // Include literal queued text: it can equal a different prompt's expansion.
     this.pending.set(randomUUID(), item);
+
     if (command) {
       const expanded = await expansion(raw, this.commands).catch(() => {});
       if (expanded) item.text = expanded;
@@ -527,6 +630,7 @@ export class Submissions {
   private receipt(text: string) {
     const direct = this.direct.getStore();
     if (direct && this.pending.get(direct)?.mode === "waiting") return direct;
+
     const at = text.lastIndexOf("[composer:");
     if (at >= 0) return text.slice(at).matchAll(RECEIPT).next().value?.[1];
   }
@@ -535,8 +639,10 @@ export class Submissions {
     event: InputEvent,
   ): InputEventResult | {action: "restore"; draft: Draft} | undefined {
     if (event.source !== "interactive") return;
+
     const id = this.receipt(event.text);
     const item = id ? this.pending.get(id) : undefined;
+
     if (
       !event.streamingBehavior &&
       !item?.held &&
@@ -544,16 +650,20 @@ export class Submissions {
     ) {
       this.release("idle");
     }
+
     if (!id) return;
     if (this.consumed.has(id)) return {action: "handled"};
     if (!item) return;
+
     if (item.raw !== event.text || item.mode !== "waiting") {
       this.pending.delete(id);
       this.consumed.add(id);
       return {action: "restore", draft: item.draft};
     }
+
     if (this.direct.getStore() === id) item.held = false;
     item.mode = event.streamingBehavior ?? "idle";
+
     return {
       action: "transform",
       text: item.text,
@@ -575,6 +685,7 @@ export class Submissions {
     const clean = invocation(
       note && hasImages ? text.slice(0, -note.length) : text,
     );
+
     for (const [id, item] of this.deliveryOrder()) {
       // A plain-text message can quote an entire queued image submission.
       if (
@@ -585,6 +696,7 @@ export class Submissions {
       ) {
         continue;
       }
+
       this.pending.delete(id);
       if (item.images.length > 0) this.consumed.add(id);
       return {
@@ -601,8 +713,13 @@ export class Submissions {
     );
   }
 
-  // Reserve raw packets first. A raw draft may quote a complete transformed
-  // message, including the generated path list of another queued entry.
+  // ─── Retrieval from Pi's queue ───
+
+  /**
+   * Finds raw packets, which are reserved first because a raw draft may quote a
+   * complete transformed message, including the generated path list of another
+   * queued entry.
+   */
   private receipts(queued: string) {
     const raw = new Map<string, Packet>();
     for (const [id, item] of this.pending) {
@@ -615,10 +732,12 @@ export class Submissions {
     return raw;
   }
 
+  /** Finds each submission in the queue text and removes it from `pending`. */
   private matches(queued: string) {
     const entries = this.deliveryOrder();
     const raw = this.receipts(queued);
     const spans = [...raw.values()];
+
     const packets = Map.groupBy(
       entries.filter(
         ([id, item]) =>
@@ -626,6 +745,7 @@ export class Submissions {
       ),
       ([, item]) => item.text,
     );
+
     // A complete skill includes its arguments as a separate paragraph. Match
     // the longer invocation before counting identical standalone messages.
     const longestFirst = [...packets]
@@ -637,15 +757,18 @@ export class Submissions {
             items.some(([, item]) => item.raw !== item.text)),
       )
       .toSorted(([a], [b]) => b.length - a.length);
+
     for (const [packet, items] of longestFirst) {
       const ranges = packetRanges(queued, packet).filter(
         ({start, end}) =>
           !spans.some((span) => start < span.end && end > span.start),
       );
+
       const hasImages = items.some(([, item]) => item.images.length > 0);
       const ambiguous =
         ranges.length > items.length ||
         (hasImages && items.some(([, item]) => item.images.length === 0));
+
       for (const [i, {start, end}] of ranges.entries()) {
         const item = items[i];
         if (ambiguous && !hasImages) continue;
@@ -654,6 +777,7 @@ export class Submissions {
           if (alias && !ambiguous) alias.draft = [];
           this.pending.delete(item[0]);
         }
+
         // A quotation and a real submission can have identical text. Keep
         // the words and require review instead of attaching to either by order.
         const draft: Draft =
@@ -661,6 +785,7 @@ export class Submissions {
         spans.push({start, end, draft});
       }
     }
+
     for (const [id, item] of entries) {
       if (raw.has(id) || (inQueue(item) && item.images.length === 0)) {
         this.pending.delete(id);
@@ -669,16 +794,22 @@ export class Submissions {
         this.consumed.add(id);
       }
     }
+
     return spans;
   }
 
-  // Match the complete generated submission, never split a prompt on a
-  // blank line. The order in the returned string is Pi's, not send order.
+  /**
+   * Restores the drafts behind the text Pi returns from its queue.
+   *
+   * It matches complete generated submissions, because a prompt can contain
+   * blank lines too. The order in the returned string is Pi's, not send order.
+   */
   retrieve(text: string, current: Draft): Draft {
     const tail = plain(current, true);
     const hasTail = tail.trim() !== "" && text.endsWith(`\n\n${tail}`);
     const queued = hasTail ? text.slice(0, -tail.length - 2) : text;
     const spans = this.matches(queued);
+
     // A later input hook can rewrite the prose. A surviving path list is
     // evidence of a lost attachment, not enough to choose its pixels.
     for (const [id, item] of this.pending) {
@@ -697,6 +828,7 @@ export class Submissions {
         this.consumed.add(id);
       }
     }
+
     // A partially successful batch may also contain an already recorded
     // receipt. Keep the words but block a silent second submission.
     for (const match of queued.matchAll(RECEIPT)) {
@@ -708,22 +840,26 @@ export class Submissions {
         });
       }
     }
+
     const result: Part[] = [];
     let at = 0;
     for (const span of spans.toSorted(
       (a, b) => a.start - b.start || b.end - a.end,
     )) {
       if (span.start < at) continue;
+
       const gap = queued.slice(at, span.start);
       result.push(
         span.draft.length > 0 ? gap : gap.replace(/\n\n$/u, ""),
         ...span.draft,
       );
+
       at = span.end;
       if (span.draft.length === 0 && !gap && queued.startsWith("\n\n", at)) {
         at += 2;
       }
     }
+
     result.push(queued.slice(at));
     return join(result, hasTail ? ["\n\n", ...current] : []);
   }

@@ -23,6 +23,7 @@ import {escapePattern} from "./text.js";
 type Choice = {draft: Draft; replace: boolean} | undefined;
 type Action = "append" | "replace" | "copy";
 type Hit = {prompt: Prompt; start: number; end: number};
+/** Clickable part of a row. */
 type Target = {row: number; left: number; right: number; run: () => void};
 
 function age(time: number) {
@@ -64,25 +65,33 @@ function highlight(
 
 export class Picker {
   private readonly input: Input;
+  /** Tallest body so far, which keeps the search field still while filtering. */
   private bodyHeight = 0;
+
   private all = false;
   private scan = new AbortController();
   private status = "";
+
   private readonly prompts = new Map<string, Prompt>();
   private pattern?: RegExp;
   private hits: Hit[] = [];
   private index = 0;
+  /** The user chose a message, so new results don't move the selection. */
   private pinned = false;
+
   private loading?: {prompt: Prompt; promise: Promise<Draft>};
   private draft?: Draft;
   private notice = "";
   private timer?: ReturnType<typeof setTimeout>;
+
   private targets: Target[] = [];
   private results?: {y: number; height: number; width: number};
   private panel = {x: 0, y: 0, height: 0};
   private wrapped?: {width: number; layout: Layout};
   surface?: Surface;
+
   private anchor?: {source: number} | {image: number; row: number};
+  /** Rows to scroll on the next render. */
   private delta = 0;
 
   constructor(
@@ -99,6 +108,7 @@ export class Picker {
       placeholder: "Search messages…",
       placeholderStyle: (text) => theme.fg("muted", text),
     });
+
     void this.search(false);
   }
 
@@ -106,6 +116,8 @@ export class Picker {
     this.scan.abort();
     clearTimeout(this.timer);
   }
+
+  // ─── Search ───
 
   private async search(all: boolean) {
     this.scan.abort();
@@ -115,6 +127,7 @@ export class Picker {
     this.status = "Searching…";
     this.prompts.clear();
     this.filter();
+
     const pending: Prompt[] = [];
     let refresh = 0;
     try {
@@ -124,6 +137,7 @@ export class Picker {
       )) {
         if (signal.aborted) return;
         for (const item of batch) pending.push(item);
+
         // Show the first batch immediately, then sort and render at most once per frame.
         if (performance.now() < refresh) continue;
         this.merge(pending);
@@ -131,10 +145,12 @@ export class Picker {
         this.tui.requestRender();
         refresh = performance.now() + 16;
       }
+
       if (!signal.aborted) this.status = "";
     } catch {
       if (!signal.aborted) this.status = "History unavailable";
     }
+
     if (signal.aborted) return;
     if (pending.length > 0) this.merge(pending);
     this.tui.requestRender();
@@ -145,12 +161,14 @@ export class Picker {
     const size = this.prompts.size;
     const updates = newest(this.prompts, batch);
     if (updates.length === 0) return;
+
     if (this.prompts.size < size + updates.length) {
       this.hits = this.hits.filter(
         ({prompt}) => this.prompts.get(prompt.key) === prompt,
       );
     }
     this.add(updates);
+
     const index =
       this.pinned && previous
         ? this.hits.findIndex(({prompt}) => prompt.key === previous.prompt.key)
@@ -160,6 +178,7 @@ export class Picker {
       this.select(index);
       return;
     }
+
     // An identical newer occurrence must not interrupt a load or reset the viewport.
     previous.prompt = current.prompt;
     this.hits[index] = previous;
@@ -173,17 +192,21 @@ export class Picker {
       const start = match?.index ?? 0;
       this.hits.push({prompt, start, end: start + (match?.[0].length ?? 0)});
     }
+
     this.hits.sort((a, b) => b.prompt.time - a.prompt.time);
   }
 
   private filter() {
     const query = this.input.getValue().trim();
     this.pattern = query ? new RegExp(escapePattern(query), "iu") : undefined;
+
     this.hits = [];
     this.add(this.prompts.values());
     this.pinned = false;
     this.select(0);
   }
+
+  // ─── Selected message ───
 
   private select(index: number) {
     this.index = index;
@@ -192,11 +215,13 @@ export class Picker {
     this.wrapped = undefined;
     clearTimeout(this.timer);
     this.notice = "";
+
     const hit = this.hits[index];
     if (this.loading?.prompt !== hit?.prompt) {
       this.loading = undefined;
       this.draft = undefined;
     }
+
     if (hit && hit.prompt.images > 0 && !this.draft) void this.load(hit);
   }
 
@@ -212,6 +237,7 @@ export class Picker {
       ) {
         return;
       }
+
       this.draft = draft;
       if (action === undefined) this.tui.requestRender();
       else this.done({draft, replace: action === "replace"});
@@ -235,14 +261,17 @@ export class Picker {
   private async copy(hit: Hit) {
     const pending = this.loading?.promise;
     let notice = "Copied";
+
     try {
       await copyDraft(() => pending ?? hit.prompt.load());
     } catch {
       notice = "Copy failed";
     }
+
     if (this.scan.signal.aborted || hit !== this.hits[this.index]) return;
     this.notice = notice;
     this.tui.requestRender();
+
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.notice = "";
@@ -260,8 +289,11 @@ export class Picker {
     this.delta += delta;
   }
 
+  // ─── Input ───
+
   handleInput(data: string) {
     const step = Math.max(1, Math.ceil(this.panel.height / 2));
+
     if (this.keys.matches(data, "app.message.copy")) this.apply("copy");
     else if (this.keys.matches(data, "tui.select.cancel")) {
       this.done();
@@ -292,11 +324,13 @@ export class Picker {
   handleMouse(event: TuiMouseEvent) {
     const {x, y} = event;
     if (y === 1) this.input.handleMouse({...event, y: 0});
+
     if (event.type === "click" && event.button === "left") {
       this.targets
         .find((t) => t.row === y && x >= t.left && x < t.right)
         ?.run();
     }
+
     if (event.type === "wheel") {
       const {panel, results} = this;
       const delta = event.wheelDelta ?? 0;
@@ -314,6 +348,7 @@ export class Picker {
         );
       }
     }
+
     return {handled: true};
   }
 
@@ -328,10 +363,12 @@ export class Picker {
     const accent = (text: string) =>
       this.theme.fg("accent", this.theme.bold(text));
     const muted = (text: string) => this.theme.fg("muted", text);
+
     const title =
       width >= 28
         ? this.theme.fg("border", "── ") + accent("History") + " "
         : "";
+
     const left = Math.max(0, width - 16);
     const divider = width >= 13 ? " │ " : "│";
     const project = this.button(
@@ -350,6 +387,7 @@ export class Picker {
         if (!this.all) void this.search(true);
       },
     );
+
     const space = Math.max(0, left - visibleWidth(title) - 1);
     return (
       title +
@@ -366,6 +404,7 @@ export class Picker {
       this.hits.length > 0 ? `${this.index + 1} of ${this.hits.length}` : "";
     const status = this.notice || this.status || count;
     const suffix = width > status.length + 16 ? `  ${status}  ` : "";
+
     return (
       this.input.render(width - suffix.length).join("") +
       this.theme.fg("muted", suffix)
@@ -411,14 +450,18 @@ export class Picker {
         run: () => this.done(),
       },
     );
+
     const fits = (gap: string) =>
       visibleWidth(
         actions.map((a) => `${a.key} ${a.label}`.trim()).join(gap),
       ) <= width;
+
     // Scope is also clickable in the header. Keep the other shortcuts first.
     if (!fits(" ")) actions.splice(-2, 1);
+
     const compact = !fits(" ");
     const gap = fits("   ") ? "   " : " ";
+
     let line = "  ";
     for (const action of actions) {
       const shortcut =
@@ -432,20 +475,24 @@ export class Picker {
         this.surface.copyTarget = this.targets.at(-1);
       }
     }
+
     return line.trimEnd();
   }
 
   private result(hit: Hit, width: number) {
     const {prompt, start} = hit;
     const selected = hit === this.hits[this.index];
+
     const name = this.all
       ? `${truncateToWidth(replaceControlCharacters(prompt.project), Math.floor(width / 4))} `
       : "";
     const marker = selected ? this.theme.fg("accent", "›") : " ";
     const prefix = `${marker} ${this.theme.fg("muted", age(prompt.time).padStart(3))}  ${name}`;
+
     const count =
       prompt.images > 0 ? this.theme.fg("muted", ` ${prompt.images} img`) : "";
     const space = Math.max(1, width - visibleWidth(prefix + count));
+
     const from = Math.max(0, start - Math.floor(space / 5));
     const snippet =
       (from > 0 ? "…" : "") +
@@ -453,12 +500,17 @@ export class Picker {
         /\s+/gu,
         " ",
       );
+
     const line = prefix + fit(snippet, space) + count;
     return selected ? this.theme.bg("selectedBg", line) : line;
   }
 
-  // Anchor manual scrolling in the labelled prompt, not in wrapped rows or
-  // draft offsets (a label becomes one chip when its pixels arrive).
+  /**
+   * Finds the first visible row of the preview.
+   *
+   * Manual scrolling is anchored in the labelled prompt, not in wrapped rows or
+   * draft offsets, because a label becomes one chip when its pixels arrive.
+   */
   private viewport(layout: Layout, images: string[][], height: number) {
     let total = layout.height;
     const starts = images.map((block) => {
@@ -466,6 +518,7 @@ export class Picker {
       total += block.length;
       return start;
     });
+
     const anchor = this.anchor;
     let row = 0;
     if (!anchor) {
@@ -479,8 +532,10 @@ export class Picker {
       const end = starts[anchor.image + 1] ?? total;
       row = Math.min(start + anchor.row, end - 1);
     }
+
     const last = Math.max(0, total - height);
     const top = Math.max(0, Math.min(last, Math.min(last, row) + this.delta));
+
     if (this.delta) {
       this.delta = 0;
       const source = layout.labelOffset(top);
@@ -491,6 +546,7 @@ export class Picker {
         this.anchor = {image: 0, row: 0};
       } else this.anchor = {source};
     }
+
     return top;
   }
 
@@ -503,6 +559,7 @@ export class Picker {
       const layout = new Layout(this.draft ?? [hit.prompt.text], width, hit);
       this.wrapped = {width, layout};
     }
+
     const {layout} = this.wrapped;
     const images = this.images(width, height);
     const top = this.viewport(layout, images, height);
@@ -548,6 +605,7 @@ export class Picker {
         height: Math.min(height, layout.height - top),
       };
     }
+
     const rows = layout.render(
       -1,
       false,
@@ -557,6 +615,7 @@ export class Picker {
       height,
       this.selection.range(layout),
     );
+
     let at = layout.height;
     for (const block of images) {
       // Never emit a graphics placement whose upper rows are outside the panel.
@@ -569,6 +628,7 @@ export class Picker {
       }
       at += block.length;
     }
+
     return rows;
   }
 
@@ -576,11 +636,13 @@ export class Picker {
     this.targets = [];
     this.surface = undefined;
     this.input.focused = focused;
+
     const rows = this.tui.terminal.rows;
     const height = Math.max(
       4,
       Math.min(18, Math.floor(rows * 0.55), rows - reserved - 4),
     );
+
     const rule = this.theme.fg("borderMuted", "─".repeat(width));
     const lines = [
       truncateToWidth(this.header(width), width),
@@ -588,11 +650,13 @@ export class Picker {
     ];
     const rules = height >= 8;
     if (rules) lines.push(rule);
+
     const start = lines.length;
     const body = height - start - (rules ? 2 : 1);
     const hit = this.hits[this.index];
     this.results = undefined;
     this.panel.height = 0;
+
     if (hit) lines.push(...this.body(hit, width, body, lines.length));
     else {
       const scope = this.shortcut("tui.input.tab");
@@ -606,15 +670,18 @@ export class Picker {
         ),
       );
     }
+
     // Keep the search field still while filtering without filling a tall terminal.
     this.bodyHeight = Math.max(this.bodyHeight, lines.length - start);
     while (lines.length < start + Math.min(this.bodyHeight, body)) {
       lines.push("");
     }
+
     if (rules) lines.push(rule);
     lines.push(
       truncateToWidth(this.footer(lines.length, Math.max(1, width - 4)), width),
     );
+
     return lines;
   }
 
@@ -623,11 +690,13 @@ export class Picker {
     const stackedRows = height >= 5 ? Math.min(4, Math.floor(height / 3)) : 0;
     const size = Math.min(this.hits.length, split ? height : stackedRows);
     const listWidth = split ? Math.floor(width * 0.4) : Math.max(1, width - 2);
+
     const first = Math.max(
       0,
       Math.min(this.index - Math.floor(size / 2), this.hits.length - size),
     );
     this.results = {y: row, height: size, width: split ? listWidth + 1 : width};
+
     const list: string[] = [];
     for (let i = 0; i < size; i++) {
       const entry = this.hits[first + i];
@@ -637,16 +706,19 @@ export class Picker {
       );
       list.push(" " + fit(this.result(entry, listWidth), listWidth));
     }
+
     const x = split ? listWidth + 4 : 2;
     const stacked = !split && size > 0;
     const offset = stacked ? size + 1 : 0;
     const h = height - offset;
     this.panel = {x, y: row + offset, height: h};
     const detail = this.detail(hit, Math.max(1, width - x - 1), h);
+
     if (!split) {
       if (stacked) list.push(this.theme.fg("borderMuted", "─".repeat(width)));
       return [...list, ...detail.map((line) => "  " + line)];
     }
+
     const divider = this.theme.fg("borderMuted", " │ ");
     const empty = " ".repeat(listWidth + 1);
     const lines: string[] = [];
@@ -654,6 +726,7 @@ export class Picker {
       h,
       Math.max(3, list.length, detail.length, this.bodyHeight),
     );
+
     for (let i = 0; i < n; i++) {
       lines.push((list[i] ?? empty) + divider + (detail[i] ?? ""));
     }

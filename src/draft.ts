@@ -4,21 +4,26 @@ export type Picture = {
   readonly mimeType: string;
   readonly path?: string;
 };
+
 export type Chip =
   | Picture
   | {readonly type: "missing"}
   | {readonly type: "paste"; readonly text: string};
+
 export type Part = string | Chip;
 export type Draft = readonly Part[];
+
 export type Snapshot = {
   readonly draft: Draft;
   readonly cursor: number;
-  // Moving onto a chip selects it. Typing before it leaves an insertion point.
+  /** Moving onto a chip selects it. Typing before it leaves an insertion point. */
   readonly selected?: boolean;
 };
 
-// Offsets count UTF-16 units in text and one position per chip. A chip's
-// changing display width never moves a cursor or changes the object it edits.
+/**
+ * Counts UTF-16 units in text and one position per chip, so a chip's changing
+ * display width never moves a cursor or changes the object it edits.
+ */
 export function size(draft: Draft) {
   return draft.reduce(
     (n, part) => n + (typeof part === "string" ? part.length : 1),
@@ -73,15 +78,22 @@ export function longPaste(text: string) {
   return text.length > 1000 || text.split("\n").length > 10;
 }
 
+/**
+ * Numbers chips in reading order. `text` is the plain label and `label`, where
+ * there is one, the shorter form on screen.
+ */
 export function numbered(draft: Draft) {
   const images = new Map<string, number>();
   let next = 1;
   let paste = 0;
   let offset = 0;
+
   return draft.map((part) => {
     const start = offset;
     offset += typeof part === "string" ? part.length : 1;
+
     if (typeof part === "string") return {part, start, text: part, number: 0};
+
     if (part.type === "paste") {
       const lines = part.text.split("\n").length;
       const count = lines > 10 ? `${lines} lines` : `${part.text.length} chars`;
@@ -89,10 +101,12 @@ export function numbered(draft: Draft) {
       const text = `[paste #${number} ${lines > 10 ? "+" : ""}${count}]`;
       return {part, start, text, number, label: `[≡ +${count}]`};
     }
+
     if (part.type === "missing") {
       const number = next++;
       return {part, start, text: `[missing image ${number}]`, number};
     }
+
     const number = images.get(part.data) ?? next++;
     images.set(part.data, number);
     return {

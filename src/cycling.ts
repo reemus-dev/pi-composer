@@ -32,16 +32,19 @@ export class Cycling {
   async step(older: boolean) {
     const entries = await this.entries;
     if (this.scan.signal.aborted) return;
+
     const index = this.index + (older ? 1 : -1);
     if (index < 0) {
       this.stop();
       return this.original;
     }
+
     const entry = entries[index];
     if (!entry) {
       if (entries.length === 0) this.stop();
       return;
     }
+
     this.index = index;
     const draft = await entry.load();
     if (!this.scan.signal.aborted && this.index === index) {

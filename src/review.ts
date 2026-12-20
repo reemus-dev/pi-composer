@@ -18,6 +18,7 @@ import type {Picture} from "./draft.js";
 import {preview} from "./preview.js";
 
 type Item = {path: string; size: number; load(): Promise<Picture>};
+
 const SELECT_ALL = -2;
 const DESELECT_ALL = -1;
 
@@ -25,13 +26,18 @@ export class Review {
   private readonly selected: Set<number>;
   private focus = 0;
   private first = 0;
+  /** Escape was pressed once. A second press keeps every path as text. */
   private escaped = false;
+
+  /** Item or bulk action at each clickable row. */
   private readonly targets = new Map<number, number>();
   private listWidth = 0;
   private confirm?: {y: number; x: number; width: number};
   private bodyHeight = 0;
+
   private disposed = false;
   private loading = false;
+  /** `null` when the file couldn't be read. */
   private picture?: Picture | null;
 
   constructor(
@@ -49,7 +55,12 @@ export class Review {
     this.picture = undefined;
   }
 
-  // One read at a time. If focus changes, skip directly to the latest file.
+  // ─── Preview ───
+
+  /**
+   * Loads one file at a time. If focus changes, the next load skips directly to
+   * the latest file.
+   */
   private async load(item: Item) {
     this.loading = true;
     let picture: Picture | null;
@@ -58,6 +69,7 @@ export class Review {
     } catch {
       picture = null;
     }
+
     this.loading = false;
     if (this.disposed) return;
     if (item === this.items[this.focus]) this.picture = picture;
@@ -66,6 +78,7 @@ export class Review {
 
   private detail(item: Item, width: number, height: number) {
     if (height < 1 || this.disposed) return [];
+
     const name = replaceControlCharacters(basename(item.path));
     if (!this.picture) {
       if (this.picture === null) {
@@ -81,6 +94,7 @@ export class Review {
         this.theme.fg("muted", truncateToWidth(`Loading… ${name}`, width)),
       ];
     }
+
     // Attachment numbers only exist once the selection is merged into the draft.
     const lines = preview(this.picture, 1, width, height, this.theme);
     const size = `${Math.ceil(item.size / 1024)} KB`;
@@ -88,8 +102,11 @@ export class Review {
     lines.push(
       this.theme.fg("muted", truncateToWidth(`${name}  ·  ${size}`, width)),
     );
+
     return lines;
   }
+
+  // ─── Input ───
 
   private activate() {
     if (this.focus === SELECT_ALL) {
@@ -115,6 +132,7 @@ export class Review {
       else this.escaped = true;
       return;
     }
+
     this.escaped = false;
     if (this.keys.matches(data, "tui.select.up")) this.move(this.focus - 1);
     else if (this.keys.matches(data, "tui.select.down")) {
@@ -132,6 +150,7 @@ export class Review {
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (this.disposed) return {handled: true};
+
     if (
       event.type === "click" ||
       event.type === "press" ||
@@ -139,6 +158,7 @@ export class Review {
     ) {
       this.escaped = false;
     }
+
     if (event.type === "wheel") {
       this.move(this.focus + (event.wheelDelta ?? 0));
     } else if (event.type === "click" && event.button === "left") {
@@ -152,18 +172,23 @@ export class Review {
         this.done(this.selected);
         return {handled: true};
       }
+
       const target = this.targets.get(event.y);
       if (target !== undefined && event.x >= 0 && event.x < this.listWidth) {
         this.move(target);
         this.activate();
       }
     }
+
     return {handled: true};
   }
+
+  // ─── Layout ───
 
   private list(top: number, height: number) {
     const width = this.listWidth;
     const lines: string[] = [];
+
     const add = (index: number, label: string) => {
       this.targets.set(top + lines.length, index);
       const active = index === this.focus;
@@ -171,6 +196,7 @@ export class Review {
       const line = truncateToWidth(marker + label, width, "…", true);
       lines.push(active ? this.theme.bg("selectedBg", line) : line);
     };
+
     const position = `${Math.max(0, this.focus) + 1}/${this.items.length}`;
     const gap = width - 12 - position.length;
     add(
@@ -187,6 +213,7 @@ export class Review {
       this.focus - count + 1,
       Math.min(this.first, lastStart),
     );
+
     for (const [offset, item] of this.items
       .slice(this.first, this.first + count)
       .entries()) {
@@ -194,6 +221,7 @@ export class Review {
       const check = this.selected.has(index)
         ? this.theme.fg("accent", "[✓] ")
         : "[ ] ";
+
       const path = replaceControlCharacters(item.path);
       const size = visibleWidth(path);
       const room = width - 6;
@@ -201,8 +229,10 @@ export class Review {
         size > room && room > 1
           ? "…" + sliceByColumn(path, size - room + 1, room - 1, true)
           : path;
+
       add(index, check + name);
     }
+
     return lines;
   }
 
@@ -214,17 +244,20 @@ export class Review {
     const escape =
       accent(this.escaped ? "Esc again" : "Esc twice") +
       muted(width >= 29 ? " · Keep all as paths" : " · Paths only");
+
     const up = this.keys.getKeys("tui.select.up")[0];
     const down = this.keys.getKeys("tui.select.down")[0];
     const move =
       up === "up" && down === "down"
         ? "↑↓"
         : [up, down].filter(Boolean).join("/");
+
     const controls =
       accent(move) + muted(" Move  ") + accent("Space") + muted(" Toggle");
     const jumps = accent("Home/End") + muted(" First/last  ");
     const apply = enter + "  " + escape;
     const full = controls + "  " + apply;
+
     const footer: string[] = [];
     let prefix = "";
     if (visibleWidth(jumps + full) <= width) prefix = jumps + controls + "  ";
@@ -234,11 +267,13 @@ export class Review {
         visibleWidth(jumps + controls) <= width ? jumps + controls : controls,
       );
     }
+
     const confirm = {
       y: footer.length,
       x: visibleWidth(prefix),
       width: Math.min(width, visibleWidth(enter)),
     };
+
     if (visibleWidth(apply) <= width) footer.push(prefix + apply);
     else if (height > 5) footer.push(enter, escape);
     else if (this.escaped) {
@@ -248,6 +283,7 @@ export class Review {
         width >= visibleWidth(enter) + 11 ? "  Esc twice" : "  Esc ×2";
       footer.push(enter + muted(hint));
     }
+
     return {footer, confirm};
   }
 
@@ -255,13 +291,16 @@ export class Review {
     this.targets.clear();
     this.confirm = undefined;
     if (width < 1) return [];
+
     const height = Math.max(
       5,
       Math.min(22, this.tui.terminal.rows - reserved - 4),
     );
+
     const muted = (text: string) => this.theme.fg("muted", text);
     const border = (text: string) => this.theme.fg("borderMuted", text);
     const {footer, confirm} = this.hints(width, height);
+
     const title =
       border("── ") +
       this.theme.fg("accent", this.theme.bold("Review attachments")) +
@@ -270,6 +309,7 @@ export class Review {
       "Selected images go to the agent as attachments. Unselected paths remain text.",
       width,
     );
+
     const header: string[] = [];
     if (
       width >= visibleWidth(title) &&
@@ -301,12 +341,14 @@ export class Review {
     const listHeight = split
       ? body
       : Math.max(3, 2 + Math.floor((body - 2) / 2));
+
     const lines = this.list(header.length, listHeight);
     const item = this.items[this.focus];
     const x = split ? this.listWidth + 3 : 0;
     const detail = item
       ? this.detail(item, width - x, split ? body : body - lines.length)
       : [];
+
     if (split) {
       const divider = border(" │ ");
       const blank = " ".repeat(this.listWidth);
@@ -316,9 +358,11 @@ export class Review {
     } else {
       lines.push(...detail);
     }
+
     // Keep click targets steady when the next preview is shorter.
     this.bodyHeight = Math.min(body, Math.max(this.bodyHeight, lines.length));
     while (lines.length < this.bodyHeight) lines.push("");
+
     if (showPath) {
       lines.push(
         item
@@ -326,9 +370,11 @@ export class Review {
           : "",
       );
     }
+
     if (confirm) {
       this.confirm = {...confirm, y: header.length + lines.length + confirm.y};
     }
+
     return [
       ...header.map((line) => truncateToWidth(line, width)),
       ...lines,

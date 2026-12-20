@@ -12,6 +12,7 @@ const MOVES = [
   ["tui.editor.cursorLineStart", "line", true],
   ["tui.editor.cursorLineEnd", "line", false],
 ] as const;
+
 const DELETIONS = [
   ["tui.editor.deleteCharBackward", "char", true],
   ["tui.editor.deleteCharForward", "char", false],
@@ -33,11 +34,13 @@ export function composerShortcut(data: string, keys: KeybindingsManager) {
   // Pi retains custom IDs in user bindings but resolves only its own actions.
   // Read at dispatch because /reload updates bindings after creating the editor.
   const user = keys.getUserBindings();
+
   for (const [action, fallback] of SHORTCUTS) {
     const binding = user[`composer.${action}`] ?? fallback;
     if (binding === undefined) continue;
     const options = Array.isArray(binding) ? binding : [binding];
     if (!options.some((key) => matchesKey(data, key))) continue;
+
     const claimed = Object.values(keys.getResolvedBindings()).flat();
     if (claimed.some((key) => key !== undefined && matchesKey(data, key))) {
       return;
@@ -121,6 +124,7 @@ export function enter(
       ((data === "\n" || data === "\u001B\r" || data === "\u001B[13;2~") &&
         keys.getUserBindings()["tui.input.newLine"] === undefined));
   if (!newline && !submit) return;
+
   const {draft, cursor} = editing.current;
   const escaped = cursor > 0 && slice(draft, cursor - 1, cursor)[0] === "\\";
   if (escaped && submit) return replace(draft, cursor - 1, cursor, ["\n"]);
@@ -132,5 +136,6 @@ export function enter(
     editing.apply(replace(draft, cursor - 1, cursor, []));
     return "submit";
   }
+
   return newline ? "newline" : "submit";
 }

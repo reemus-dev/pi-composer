@@ -38,6 +38,7 @@ function triggered(before: string, provider: AutocompleteProvider) {
       before,
     );
   if (!token) return false;
+
   const symbol = token[1];
   return (
     !symbol ||
@@ -55,9 +56,11 @@ function query(
   const {line, col} = coordinates(snapshot);
   const lines = plain(snapshot.draft).split("\n");
   const before = lines[line]?.slice(0, col) ?? "";
+
   const slash = line === 0 && before.trimStart().startsWith("/");
   const name = slash && !before.trimStart().includes(" ");
   const files = force && !name;
+
   if (!files && !slash && !triggered(before, provider)) return;
   if (
     files &&
@@ -65,6 +68,7 @@ function query(
   ) {
     return;
   }
+
   return {lines, line, col, name, files};
 }
 
@@ -75,8 +79,12 @@ function boundary(text: string, offset: number) {
   );
 }
 
-// Pi replaces the prefix and may absorb a closing quote. Never infer chip
-// identity by matching labels in the provider's returned text.
+/**
+ * Turns the provider's result into an edit of the draft.
+ *
+ * Pi replaces the prefix and may absorb a closing quote. Labels in the returned
+ * text don't identify chips, so the edit leaves chips alone.
+ */
 function edit(
   snapshot: Snapshot,
   prefix: string,
@@ -92,6 +100,7 @@ function edit(
   ) {
     return;
   }
+
   const left = before.slice(0, before.length - prefix.length);
   let right = plain(draft).slice(before.length);
   const text = result.lines.join("\n");
@@ -100,6 +109,7 @@ function edit(
     right = right.slice(1);
     end++;
   }
+
   const limit = text.length - right.length;
   if (!text.startsWith(left) || !text.endsWith(right) || limit < left.length) {
     return;
@@ -160,6 +170,7 @@ export class Completion {
   async update(force = false) {
     const provider = this.provider;
     if (!provider) return;
+
     const snapshot = this.options.get();
     const context = query(snapshot, provider, force || this.forced);
     if (!context) {
@@ -173,6 +184,7 @@ export class Completion {
     this.forced = files;
     this.request = new AbortController();
     const {signal} = this.request;
+
     const current = () => {
       const {draft, cursor} = this.options.get();
       return (
@@ -181,6 +193,7 @@ export class Completion {
         cursor === snapshot.cursor
       );
     };
+
     let suggestions;
     try {
       suggestions = await provider.getSuggestions(lines, line, col, {
@@ -190,12 +203,14 @@ export class Completion {
     } catch {
       if (signal.aborted) return;
     }
+
     if (!current()) return;
     if (!suggestions || suggestions.items.length === 0) {
       this.cancel();
       this.options.render();
       return;
     }
+
     const {items, prefix} = suggestions;
     const accept = (item: AutocompleteItem) => {
       if (!current()) return false;
@@ -205,12 +220,14 @@ export class Completion {
       if (next) this.options.apply(next);
       return next !== undefined;
     };
+
     const first = items[0];
     if (force && files && items.length === 1 && first) {
       accept(first);
     } else {
       this.show(items, prefix, name, accept);
     }
+
     this.options.render();
   }
 
@@ -225,21 +242,25 @@ export class Completion {
       this.maxVisible,
       this.options.theme.selectList,
     );
+
     const exact = items.findIndex((item) => item.value === prefix);
     list.setSelectedIndex(
       exact < 0
         ? items.findIndex((item) => item.value.startsWith(prefix))
         : exact,
     );
+
     list.onSelect = (item) => {
       accept(item);
     };
+
     this.menu = {list, command: name && prefix.startsWith("/"), accept};
   }
 
   handleInput(data: string): "handled" | "submit" | "none" {
     const menu = this.menu;
     if (!menu) return "none";
+
     const {keys} = this.options;
     if (keys.matches(data, "tui.select.cancel")) {
       this.cancel();
@@ -259,6 +280,7 @@ export class Completion {
       ) {
         return "none";
       }
+
       const item = menu.list.getSelectedItem();
       if (item && menu.accept(item) && !tab && menu.command) return "submit";
     }

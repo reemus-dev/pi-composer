@@ -14,11 +14,18 @@ import {dirname, isAbsolute, join, sep} from "node:path";
 import type {Picture} from "./draft.js";
 import {escapePattern} from "./text.js";
 
+// ─── Storage ───
+
 export const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
+
 const UID = process.getuid?.();
 const TEMP = tmpdir();
 const OLD_TEMP = UID === undefined ? TEMP : "/tmp";
+/** Holds copies when the system temp directory isn't private to the user. */
 const SHARED_ROOT = join(OLD_TEMP, `pi-composer-${UID ?? "local"}`);
+
+// Earlier versions wrote copies here. Copied text can still name them, so they're
+// read but never written.
 const OLD_ROOT = join(OLD_TEMP, "pi-composer");
 const OLD_IMAGES = join(OLD_ROOT, "images");
 const OLD_DIRECTORY = join(OLD_IMAGES, String(UID ?? "local"));
@@ -43,8 +50,11 @@ const ROOT = storageRoot();
 const DIRECTORY = join(ROOT, "images");
 const SHARED_DIRECTORY = join(SHARED_ROOT, "images");
 const DIRECTORIES = [...new Set([DIRECTORY, SHARED_DIRECTORY, OLD_DIRECTORY])];
+
 const PREFIX = `(?:${DIRECTORIES.map((dir) => escapePattern(join(dir, "copy-"))).join("|")})`;
+/** Random folders with shorter digests, from before copies had a fixed folder. */
 const LEGACY = `${escapePattern(join(OLD_TEMP, "pi-composer-"))}[a-zA-Z0-9]{6}[/\\\\]copy-`;
+/** Matches the path of a copied image in any of these locations. */
 export const SNAPSHOT = new RegExp(
   `(?:${PREFIX}([a-f0-9]{64})(?:-\\d+)?|${LEGACY}([a-f0-9]{16}))\\.(png|jpeg|gif|webp|bmp)`,
   "gu",
@@ -59,7 +69,10 @@ export function temporaryName(path: string) {
   );
 }
 
-// Check each component before descending: recursive mkdir would follow links in /tmp.
+/**
+ * Checks each component before descending, because a recursive mkdir would
+ * follow links in /tmp.
+ */
 async function checkDirectory(
   create: boolean,
   directories = [ROOT, DIRECTORY],
@@ -77,6 +90,8 @@ async function checkDirectory(
   }
 }
 
+// ─── Reading ───
+
 function sameFile(a: Stats, b: Stats) {
   return (
     a.dev === b.dev &&
@@ -87,9 +102,11 @@ function sameFile(a: Stats, b: Stats) {
   );
 }
 
+/** Reads the digest in a copy's name after checking that its folder is private. */
 async function snapshotDigest(path: string) {
   const match = path.matchAll(SNAPSHOT).next().value;
   if (match?.[0] !== path) return;
+
   const dir = dirname(path);
   if (match[2]) {
     await checkDirectory(false, [dir]);
@@ -100,11 +117,13 @@ async function snapshotDigest(path: string) {
   } else {
     await checkDirectory(false);
   }
+
   return match[1] ?? match[2];
 }
 
 export async function imageStat(path: string) {
   if (!(await snapshotDigest(path))) return stat(path);
+
   const info = await lstat(path);
   if (!info.isFile() || info.nlink !== 1 || !privateToUser(info)) {
     throw new Error(`Unsafe image copy: ${path}`);
@@ -112,9 +131,10 @@ export async function imageStat(path: string) {
   return info;
 }
 
-// Bound the allocation even if the file grows while it is being read.
+/** Bounds the allocation even if the file grows while it is being read. */
 export async function readImageBytes(path: string, expected: Stats) {
   if (!expected.isFile() || expected.size > MAX_IMAGE_BYTES) return;
+
   const digest = await snapshotDigest(path);
   const file = await open(
     path,
@@ -126,6 +146,7 @@ export async function readImageBytes(path: string, expected: Stats) {
     const info = await file.stat();
     if (!sameFile(info, expected) || !info.isFile()) return;
     if (digest && (info.nlink !== 1 || !privateToUser(info))) return;
+
     const bytes = Buffer.allocUnsafe(info.size);
     let offset = 0;
     while (offset < bytes.length) {
@@ -133,6 +154,7 @@ export async function readImageBytes(path: string, expected: Stats) {
       if (!bytesRead) return;
       offset += bytesRead;
     }
+
     if (!sameFile(await file.stat(), expected)) return;
     if (digest && !hash("sha256", bytes).startsWith(digest)) return;
     return bytes;
@@ -147,6 +169,7 @@ export async function readSnapshot(
 ): Promise<Picture | undefined> {
   const match = path.matchAll(SNAPSHOT).next().value;
   if (match?.[0] !== path) return;
+
   try {
     const info = await imageStat(path);
     if (info.size > limit) return;
@@ -164,14 +187,18 @@ export async function readSnapshot(
   }
 }
 
+// ─── Writing ───
+
 export async function snapshotPath(picture: Picture): Promise<string> {
   const extension = /^image\/(png|jpeg|gif|webp|bmp)$/u.exec(
     picture.mimeType,
   )?.[1];
   if (!extension) throw new TypeError("Unsupported image format.");
+
   const bytes = Buffer.from(picture.data, "base64");
   const base = join(DIRECTORY, `copy-${hash("sha256", bytes)}`);
   await checkDirectory(true);
+
   // Leave a changed copy alone. Its old references must still resolve as missing.
   for (let index = 0; index < 100; index++) {
     const path = `${base}${index ? `-${index}` : ""}.${extension}`;
@@ -188,6 +215,7 @@ export async function snapshotPath(picture: Picture): Promise<string> {
       }
       continue;
     }
+
     // Publish complete bytes atomically, including during simultaneous copies.
     const staging = join(DIRECTORY, randomUUID());
     await writeFile(staging, bytes, {mode: 0o600, flag: "wx"});
@@ -199,6 +227,7 @@ export async function snapshotPath(picture: Picture): Promise<string> {
     }
     return path;
   }
+
   throw new Error("Cannot find a safe image path.");
 }
 
@@ -212,5 +241,6 @@ export async function imagePath(picture: Picture): Promise<string> {
       if (original?.equals(bytes)) return path;
     }
   }
+
   return snapshotPath(picture);
 }
