@@ -62,6 +62,7 @@ export class Composer extends CustomEditor {
   private width = 80;
   private first = 0;
   private scrolled?: Layout;
+  private menuStart = 0;
   private top = 0;
   private visible = 1;
   private column?: number;
@@ -386,6 +387,13 @@ export class Composer extends CustomEditor {
     const above =
       this.panel?.render(width, this.focused, this.visible + 2) ??
       this.above(width);
+    this.menuStart = above.length + 1;
+    if (this.menu.active) {
+      above.push(
+        this.ctx.ui.theme.fg("borderMuted", "─".repeat(width)),
+        ...this.menu.render(width),
+      );
+    }
     this.top = above.length;
     this.selection.update(
       {
@@ -424,7 +432,6 @@ export class Composer extends CustomEditor {
         this.selection.range(layout),
       ),
       this.renderBottomBorder(width, layout.height - this.first - this.visible),
-      ...this.menu.render(width),
     ];
   }
 
@@ -460,8 +467,8 @@ export class Composer extends CustomEditor {
       if (y === 0 || event.type !== "click" || event.button !== "left") return;
       this.closePanel();
     }
-    if (y >= this.visible + 2) {
-      return this.menu.handleMouse({...event, y: y - this.visible - 2});
+    if (y < 0 && event.y >= this.menuStart) {
+      return this.menu.handleMouse({...event, y: event.y - this.menuStart});
     }
     return this.draftMouse(event, y);
   }
