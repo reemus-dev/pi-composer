@@ -8,6 +8,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import {type Chip, type Draft, numbered, size} from "./draft.js";
+import {ICONS, type Icons} from "./icons.js";
 import {graphemes} from "./text.js";
 
 type Stop = {
@@ -35,10 +36,18 @@ type RenderOptions = {
   selection?: Range;
 };
 
-function fitLabel(label: string, chip: Chip, number: number, width: number) {
+function fitLabel(
+  label: string,
+  chip: Chip,
+  number: number,
+  width: number,
+  icons: Icons,
+) {
   if (visibleWidth(label) <= width) return label;
-  if (chip.type === "paste") return width >= 3 ? "[≡]" : "≡";
-  if (chip.type === "image") return `▧${number}`.slice(0, width);
+  if (chip.type === "paste") {
+    return width >= 3 ? `[${icons.paste}]` : icons.paste;
+  }
+  if (chip.type === "image") return `${icons.image}${number}`.slice(0, width);
   const short = `missing ${number}`;
   if (short.length + 2 <= width) return `[${short}]`;
   if (short.length <= width) return short;
@@ -95,6 +104,7 @@ export class Layout {
   constructor(
     readonly draft: Draft,
     width: number,
+    icons = ICONS.unicode,
     match?: Range,
   ) {
     const limit = Math.max(1, width - 1);
@@ -141,9 +151,9 @@ export class Layout {
       if (boundary) wordStart = row.length;
     };
 
-    for (const {part, start, text, number, label} of numbered(draft)) {
+    for (const {part, start, text, number, label} of numbered(draft, icons)) {
       if (typeof part !== "string") {
-        const display = fitLabel(label ?? text, part, number, limit);
+        const display = fitLabel(label ?? text, part, number, limit, icons);
         append(start, display, visibleWidth(display), text.length, part.type);
         labelOffset += text.length - 1;
         continue;

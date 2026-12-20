@@ -8,7 +8,10 @@ import type {TUI} from "@earendil-works/pi-tui";
 import type {Draft} from "./draft.js";
 import {Composer} from "./editor.js";
 import {saveInvocation} from "./history.js";
+import {ICONS} from "./icons.js";
 import {visiblePrompt} from "./message.js";
+import {settingsPanel} from "./settings-ui.js";
+import {settings} from "./settings.js";
 
 /**
  * Pi reloads even module-level state, but the terminal survives. This one-shot
@@ -35,6 +38,10 @@ function messageText(
     .join("");
 }
 
+function loadSettings(ctx: ExtensionContext) {
+  return settings(ctx.cwd, (message) => ctx.ui.notify(message, "warning"));
+}
+
 export default function composer(pi: ExtensionAPI) {
   let editor: Composer | undefined;
   let target: string | undefined;
@@ -44,6 +51,19 @@ export default function composer(pi: ExtensionAPI) {
   // Live Markdown has no entry ID. Remember only text backed by image blocks.
   const live = new Set<string>();
   let context: ExtensionContext | undefined;
+
+  pi.registerCommand("composer-settings", {
+    description: "Adjust Composer for all conversations or this project",
+    async handler(_args, ctx) {
+      if (ctx.mode !== "tui") return;
+      const current = loadSettings(ctx);
+      const apply = () => editor?.setIcons(ICONS[current.effective]);
+      apply();
+      await ctx.ui.custom<void>((tui, theme, _keys, done) =>
+        settingsPanel(tui, theme, current, apply, done),
+      );
+    },
+  });
 
   pi.registerCommand("composer-history", {
     description: "Search and reuse messages from this project or all projects",
@@ -88,6 +108,7 @@ export default function composer(pi: ExtensionAPI) {
       terminal = tui;
       editor?.close();
       editor = new Composer(tui, theme, keys, ctx, () => pi.getCommands());
+      editor.setIcons(ICONS[loadSettings(ctx).effective]);
       return editor;
     });
 

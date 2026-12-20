@@ -67,8 +67,8 @@ Cleared                 ────────────── ↩  ◔ ─�
 
 - **Glyphs:** Prefer Unicode symbols that look centered and similarly sized in
   common monospace fonts. A one-cell width alone doesn't guarantee alignment.
-  Use Nerd Font icons only with `PI_NERD_FONTS=1`. Pi 1.10 can't report the
-  active font. Don't guess from the terminal name.
+  Follow the [icon style setting](../../README.md#icon-style). Pi 1.10 can't
+  report the active font. Don't guess from the terminal name.
 - **Color:** Leave the toolbar background plain. Mute Undo, Stash and History.
   Accent Restore and Review attachments. The icon shape must distinguish actions
   without color.

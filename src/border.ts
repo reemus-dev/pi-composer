@@ -1,20 +1,10 @@
 import type {CustomEditor, Theme} from "@earendil-works/pi-coding-agent";
 import {visibleWidth} from "@earendil-works/pi-tui";
 import type {Editing} from "./editing.js";
+import type {Icons} from "./icons.js";
 
 export type Action = "history" | "stash" | "restore" | "undo" | "review";
 type Indicator = Parameters<CustomEditor["setWorkingStatusIndicator"]>[0];
-
-const icons =
-  process.env.PI_NERD_FONTS === "1"
-    ? {
-        history: "\uF1DA",
-        stash: "\u{F0120}",
-        restore: "\u{F011D}",
-        undo: "\u{F054C}",
-        review: "\uF0C6",
-      }
-    : {history: "◔", stash: "▽", restore: "△", undo: "↩", review: "◫"};
 
 function hint(editing: Editing, hover?: Action) {
   switch (hover) {
@@ -51,6 +41,7 @@ export class Border {
     theme: Theme,
     rule: (s: string) => string,
     review: boolean,
+    icons: Icons,
   ) {
     this.buttons.clear();
 

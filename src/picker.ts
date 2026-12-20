@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-tui";
 import {type Draft, numbered} from "./draft.js";
 import {type History, newest, type Prompt} from "./history.js";
+import type {Icons} from "./icons.js";
 import {Layout} from "./layout.js";
 import {copyDraft} from "./media.js";
 import {preview} from "./preview.js";
@@ -104,6 +105,7 @@ export class Picker {
     private readonly hasDraft: boolean,
     private readonly keys: KeybindingsManager,
     private readonly selection: Selection,
+    private readonly icons: Icons,
     private readonly done: (result?: Choice) => void,
   ) {
     this.input = new Input({
@@ -496,11 +498,13 @@ export class Picker {
       this.scope === "all"
         ? `${truncateToWidth(replaceControlCharacters(prompt.project), Math.floor(width / 4))} `
         : "";
-    const marker = selected ? this.theme.fg("accent", "›") : " ";
+    const marker = selected ? this.theme.fg("accent", this.icons.focus) : " ";
     const prefix = `${marker} ${this.theme.fg("muted", age(prompt.time).padStart(3))}  ${name}`;
 
     const count =
-      prompt.images > 0 ? this.theme.fg("muted", ` ${prompt.images} img`) : "";
+      prompt.images > 0
+        ? this.theme.fg("muted", ` ${this.icons.imageCount(prompt.images)}`)
+        : "";
     const space = Math.max(1, width - visibleWidth(prefix + count));
 
     const from = Math.max(0, start - Math.floor(space / 5));
@@ -568,7 +572,12 @@ export class Picker {
       this.wrapped.width !== width ||
       (this.draft && this.wrapped.layout.draft !== this.draft)
     ) {
-      const layout = new Layout(this.draft ?? [hit.prompt.text], width, hit);
+      const layout = new Layout(
+        this.draft ?? [hit.prompt.text],
+        width,
+        this.icons,
+        hit,
+      );
       this.wrapped = {width, layout};
     }
 

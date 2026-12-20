@@ -78,6 +78,20 @@ In fullscreen Pi:
 History is available even in an empty draft. The review button appears when the
 draft contains what looks like an image path.
 
+### Icon style
+
+Run `/composer-settings` to compare Unicode and Nerd Font icons in your
+terminal. Press `←` or `→` to switch styles. Changes apply immediately. Use
+`Tab` to switch between Global and Project. Press `R` to reset the global choice
+or inherit it in this project.
+
+Composer uses the first matching setting:
+
+1. `PI_COMPOSER_ICONS_STYLE` (`unicode` or `nerd`)
+2. `"icons.style"` in `.pi/pi-composer.json`
+3. `"icons.style"` in `~/.pi/agent/pi-composer.json`
+4. Nerd Font if `PI_NERD_FONTS=1`, otherwise Unicode
+
 ### Customize shortcuts
 
 Add the bindings you want to `~/.pi/agent/keybindings.json`, then run `/reload`.

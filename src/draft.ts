@@ -1,3 +1,5 @@
+import {ICONS} from "./icons.js";
+
 export type Picture = {
   readonly type: "image";
   readonly data: string;
@@ -86,7 +88,7 @@ export function longPaste(text: string) {
  * Numbers chips in reading order. `text` is the plain label and `label`, where
  * there is one, the shorter form on screen.
  */
-export function numbered(draft: Draft) {
+export function numbered(draft: Draft, icons = ICONS.unicode) {
   const images = new Map<string, number>();
   let next = 1;
   let paste = 0;
@@ -103,7 +105,7 @@ export function numbered(draft: Draft) {
       const count = lines > 10 ? `${lines} lines` : `${part.text.length} chars`;
       const number = ++paste;
       const text = `[paste #${number} ${lines > 10 ? "+" : ""}${count}]`;
-      return {part, start, text, number, label: `[≡ +${count}]`};
+      return {part, start, text, number, label: `[${icons.paste} +${count}]`};
     }
 
     if (part.type === "missing") {
@@ -118,7 +120,7 @@ export function numbered(draft: Draft) {
       start,
       text: `[Image ${number}]`,
       number,
-      label: `[▧ ${number}]`,
+      label: `[${icons.image} ${number}]`,
     };
   });
 }

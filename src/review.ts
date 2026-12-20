@@ -15,6 +15,7 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import type {Picture} from "./draft.js";
+import type {Icons} from "./icons.js";
 import {preview} from "./preview.js";
 
 type Item = {path: string; size: number; load(): Promise<Picture>};
@@ -45,6 +46,7 @@ export class Review {
     private readonly theme: Theme,
     private readonly keys: KeybindingsManager,
     private readonly items: readonly Item[],
+    private readonly icons: Icons,
     private readonly done: (selected: ReadonlySet<number>) => void,
   ) {
     this.selected = new Set(items.keys());
@@ -196,7 +198,9 @@ export class Review {
     const add = (index: number, label: string) => {
       this.targets.set(top + lines.length, index);
       const active = index === this.focus;
-      const marker = active ? this.theme.fg("accent", "› ") : "  ";
+      const marker = active
+        ? this.theme.fg("accent", this.icons.focus + " ")
+        : "  ";
       const line = truncateToWidth(marker + label, width, "…", true);
       lines.push(active ? this.theme.bg("selectedBg", line) : line);
     };
@@ -222,13 +226,14 @@ export class Review {
       .slice(this.first, this.first + count)
       .entries()) {
       const index = this.first + offset;
-      const check = this.selected.has(index)
-        ? this.theme.fg("accent", "[✓] ")
-        : "[ ] ";
+      const selected = this.selected.has(index);
+      const box =
+        (selected ? this.icons.checkedBox : this.icons.uncheckedBox) + " ";
+      const check = selected ? this.theme.fg("accent", box) : box;
 
       const path = replaceControlCharacters(item.path);
       const size = visibleWidth(path);
-      const room = width - 6;
+      const room = width - 2 - visibleWidth(box);
       const name =
         size > room && room > 1
           ? "…" + sliceByColumn(path, size - room + 1, room - 1, true)
@@ -334,7 +339,7 @@ export class Review {
         muted(
           width >= 33
             ? "Checked: attach · Unchecked: text"
-            : "✓ Attach · □ Text",
+            : `${this.icons.checked} Attach · ${this.icons.unchecked} Text`,
         ),
       );
     }

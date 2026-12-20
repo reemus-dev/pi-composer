@@ -23,6 +23,7 @@ import {Cycling} from "./cycling.js";
 import {type Draft, numbered, plain, type Snapshot} from "./draft.js";
 import {append, Editing, end} from "./editing.js";
 import {History} from "./history.js";
+import {ICONS, type Icons} from "./icons.js";
 import {composerShortcut, EditingKeys, enter} from "./keys.js";
 import {Layout} from "./layout.js";
 import {clipboard, pastedText, PasteError} from "./media.js";
@@ -378,13 +379,21 @@ export class Composer extends CustomEditor {
 
   // ─── Rendering ───
 
+  private icons = ICONS.unicode;
+
+  setIcons(icons: Icons) {
+    this.icons = icons;
+    this.frame = undefined;
+    this.tui.requestRender();
+  }
+
   private geometry() {
     const {draft} = this.editing.current;
     if (this.frame?.draft !== draft || this.frame.width !== this.width) {
       this.frame = {
         draft,
         width: this.width,
-        layout: new Layout(draft, this.width),
+        layout: new Layout(draft, this.width, this.icons),
         hasPaths: draft.some((part) => {
           if (typeof part !== "string" && part.type !== "paste") return false;
           return /\.(?:png|jpe?g|webp|gif|bmp)\b/iu.test(
@@ -495,6 +504,7 @@ export class Composer extends CustomEditor {
         this.ctx.ui.theme,
         this.borderColor,
         this.frame?.hasPaths ?? false,
+        this.icons,
       ),
       ...layout.render({
         theme: this.ctx.ui.theme,
@@ -666,6 +676,7 @@ export class Composer extends CustomEditor {
         draft.length > 0,
         this.keys,
         this.selection,
+        this.icons,
         (result) => {
           this.closePanel();
           if (!result || this.closed) return;
@@ -834,7 +845,14 @@ export class Composer extends CustomEditor {
     };
 
     this.openPanel(
-      new Review(this.tui, this.ctx.ui.theme, this.keys, result.items, finish),
+      new Review(
+        this.tui,
+        this.ctx.ui.theme,
+        this.keys,
+        result.items,
+        this.icons,
+        finish,
+      ),
     );
   }
 
