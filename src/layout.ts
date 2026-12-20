@@ -1,8 +1,10 @@
 import type {Theme} from "@earendil-works/pi-coding-agent";
 import {
   CURSOR_MARKER,
+  mixColors,
   renderFakeCursor,
   replaceControlCharacters,
+  rgbColor,
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import {type Chip, type Draft, numbered, size} from "./draft.js";
@@ -19,15 +21,31 @@ type Stop = {
 
 export type Range = {start: number; end: number};
 
-// Draft labels are ASCII. Keep the number and, in particular, missing status.
 function fitLabel(label: string, chip: Chip, number: number, width: number) {
-  if (label.length <= width) return label;
-  const name = chip.type === "image" ? "Image" : chip.type;
-  const short = `${name} ${number}`;
+  if (visibleWidth(label) <= width) return label;
+  if (chip.type === "paste") return width >= 3 ? "[≡]" : "≡";
+  if (chip.type === "image") return `▧${number}`.slice(0, width);
+  const short = `missing ${number}`;
   if (short.length + 2 <= width) return `[${short}]`;
   if (short.length <= width) return short;
-  const prefix = chip.type === "missing" ? "!" : name[0];
-  return `${prefix}${number}`.slice(0, width);
+  return `!${number}`.slice(0, width);
+}
+
+function field(value: unknown, key: string): unknown {
+  return value !== null && typeof value === "object"
+    ? Reflect.get(value, key)
+    : undefined;
+}
+
+// [UNTIL] Pi exposes the terminal background, reuse the report behind theme.colors.
+function terminalBackground(resolved: unknown) {
+  const bg = field(field(resolved, "terminal"), "background");
+  const r = field(bg, "r");
+  const g = field(bg, "g");
+  const b = field(bg, "b");
+  if (typeof r === "number" && typeof g === "number" && typeof b === "number") {
+    return rgbColor(r, g, b);
+  }
 }
 
 function paint(stop: Stop, active: boolean, selected: boolean, theme: Theme) {
@@ -35,9 +53,11 @@ function paint(stop: Stop, active: boolean, selected: boolean, theme: Theme) {
     if (active) return renderFakeCursor(stop.text || " ");
     return stop.match ? theme.bold(theme.fg("accent", stop.text)) : stop.text;
   }
-  const color = stop.chip === "missing" ? "error" : "accent";
-  const style = (text: string) =>
-    theme.bg("selectedBg", theme.fg(color, theme.bold(text)));
+  const fg = stop.chip === "missing" ? "error" : "accent";
+  const {accent, toolPendingBg} = theme.colors;
+  const base = terminalBackground(theme["resolvedColors"]) ?? toolPendingBg;
+  const bg = mixColors(base, accent, 0.05, "srgb");
+  const style = (text: string) => theme.style(text, {fg, bg, bold: true});
   // Pi suppresses the fake caret only when it immediately follows CURSOR_MARKER.
   if (active && !selected) {
     return (
@@ -99,10 +119,10 @@ export class Layout {
       if (boundary) wordStart = row.length;
     };
 
-    for (const {part, start, text, number} of numbered(draft)) {
+    for (const {part, start, text, number, label} of numbered(draft)) {
       if (typeof part !== "string") {
-        const label = fitLabel(text, part, number, limit);
-        append(start, label, label.length, text.length, part.type);
+        const display = fitLabel(label ?? text, part, number, limit);
+        append(start, display, visibleWidth(display), text.length, part.type);
         labelOffset += text.length - 1;
         continue;
       }

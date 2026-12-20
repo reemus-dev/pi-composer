@@ -84,10 +84,10 @@ export function numbered(draft: Draft) {
     if (typeof part === "string") return {part, start, text: part, number: 0};
     if (part.type === "paste") {
       const lines = part.text.split("\n").length;
-      const count =
-        lines > 10 ? `+${lines} lines` : `${part.text.length} chars`;
-      paste++;
-      return {part, start, text: `[paste #${paste} ${count}]`, number: paste};
+      const count = lines > 10 ? `${lines} lines` : `${part.text.length} chars`;
+      const number = ++paste;
+      const text = `[paste #${number} ${lines > 10 ? "+" : ""}${count}]`;
+      return {part, start, text, number, label: `[≡ +${count}]`};
     }
     if (part.type === "missing") {
       const number = next++;
@@ -95,7 +95,13 @@ export function numbered(draft: Draft) {
     }
     const number = images.get(part.data) ?? next++;
     images.set(part.data, number);
-    return {part, start, text: `[Image ${number}]`, number};
+    return {
+      part,
+      start,
+      text: `[Image ${number}]`,
+      number,
+      label: `[▧ ${number}]`,
+    };
   });
 }
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {visibleWidth} from "@earendil-works/pi-tui";
 import {type Picture, plain} from "../src/draft.js";
 import {Editing} from "../src/editing.js";
 import {Layout} from "../src/layout.js";
@@ -14,11 +15,15 @@ await test("the space between pasted images is editable and deletable", () => {
   const {draft} = editor.current;
   assert.equal(plain(draft, true), "[Image 1] [Image 2]");
   const layout = new Layout(draft, 80);
-  editor.move(layout.offset(0, 9));
+  const separator = visibleWidth("[▧ 1]");
+  editor.move(layout.offset(0, separator));
   assert.ok(!editor.current.selected);
   editor.erase("char", false);
   assert.deepEqual(editor.current.draft, [first, second]);
-  assert.equal(new Layout(editor.current.draft, 80).position(1).column, 9);
+  assert.equal(
+    new Layout(editor.current.draft, 80).position(1).column,
+    separator,
+  );
   editor.insert(["  note\n"]);
   editor.erase("char", true);
   assert.deepEqual(editor.current.draft, [first, "  note", second]);
@@ -29,7 +34,7 @@ await test("Backspace and Delete remove the clicked chip, Undo restores its sele
   editor.reset([first, " ", second]);
   const layout = new Layout(editor.current.draft, 80);
   for (const backwards of [true, false]) {
-    editor.move(layout.offset(0, 14));
+    editor.move(layout.offset(0, visibleWidth("[▧ 1] [▧")));
     editor.erase("char", backwards);
     assert.deepEqual(editor.current.draft, [first, " "]);
     editor.undoEdit();

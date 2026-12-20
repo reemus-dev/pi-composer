@@ -18,8 +18,8 @@ current line.
 
 ```text
 ── Working… ─────────── paste again to expand ─── ↩  ▽  ◔ ──
-Compare [Image 1] with [Image 2].
-Here is the failing run: [paste #1 +42 lines]
+Compare [▧ 1] with [▧ 2].
+Here is the failing run: [≡ +42 lines]
 ──────────────────────────────────────────────── ↓ Latest ──
 ```
 
@@ -108,11 +108,11 @@ in the draft.
 ### Long pastes
 
 Collapse a paste if it exceeds **10 lines** or **1,000 characters**. Show the
-line count or, for 10 lines or fewer, the character count. Only the next action
-matters, not how much time passes.
+line count (`[≡ +42 lines]`) or, for 10 lines or fewer, the character count
+(`[≡ +1250 chars]`). Only the next action matters, not how much time passes.
 
 ```text
-Paste A, then B    [paste #1 +42 lines] [paste #2 +18 lines]
+Paste A, then B    [≡ +42 lines] [≡ +18 lines]
 
 Next action ─┬─ Paste identical B ─▶ Expand B in place, no second copy
              └─ Anything else ─────▶ End the offer and hide the hint
@@ -184,9 +184,9 @@ setting. Copy whole chips, expand collapsed pastes and preserve the original
 line breaks, not the screen wrapping.
 
 ```text
-Selected in Composer    Compare [Image 1] with this.
+Selected in Composer    Compare [▧ 1] with this.
 Clipboard               Compare /…/copy-….png with this.
-Paste in Composer       Compare [Image 1] with this.
+Paste in Composer       Compare [▧ 1] with this.
 ```
 
 Each image becomes a bare path to a private temporary copy of its captured
@@ -197,8 +197,8 @@ that case. For intact copies, one Undo removes the entire pasted selection.
 
 ### Edit and preview
 
-Capture the pixels **when attached**. Show each reference as an `[Image N]`
-chip.
+Capture the pixels **when attached**. Show `[▧ N]` in the draft and History
+preview. Keep `[Image N]` in plain text and messages sent to Pi.
 
 | Action                   | Result                                     |
 | ------------------------ | ------------------------------------------ |
@@ -216,7 +216,7 @@ image, preserve its proportions and show it without a frame. Put the caption
 ```text
 Image 2  after.png  ·  1280 × 720
 ──────────────────────────────────────────────────────
-Compare [Image 1] with [Image 2].
+Compare [▧ 1] with [▧ 2].
 ──────────────────────────────────────────────────────
 ```
 
@@ -234,12 +234,12 @@ reference leaves the others intact. Preserve every reference through editing,
 copy, queue retrieval and recall. Renumber when the order changes.
 
 ```text
-Current draft    Before [Image 1]   ← original screenshot
-Append           After  [Image 1]   ← revised screenshot
+Current draft    Before [▧ 1]   ← original screenshot
+Append           After  [▧ 1]   ← revised screenshot
                  ───────────────────────────────────────
-Result           Before [Image 1]
+Result           Before [▧ 1]
 
-                 After  [Image 2]
+                 After  [▧ 2]
 ```
 
 ### Missing images
@@ -376,7 +376,7 @@ there's nothing to show.
   release▏                                                           2 of 12
 ────────────────────────────────────────────────────────────────────────────
    18m  Draft release notes       │ Did the release improve load times?
- ›  2h  Did the release…    1 img │ Compare both weeks in [Image 1].
+ ›  2h  Did the release…    1 img │ Compare both weeks in [▧ 1].
     4h  Compare release builds    │
 ────────────────────────────────────────────────────────────────────────────
   Enter Append   Ctrl+R Replace   Ctrl+X Copy   Tab Scope        Esc Close
@@ -449,9 +449,9 @@ attachments, even when the captions match.
 
 ```text
 Before retrieval                   Combined draft
-Steering    Check [Image 1] (A)    Check [Image 1] (A)
-Follow-up   Check [Image 1] (B)    Check [Image 2] (B)
-Draft       Also  [Image 1] (C)    Also  [Image 3] (C)
+Steering    Check [Image 1] (A)    Check [▧ 1] (A)
+Follow-up   Check [Image 1] (B)    Check [▧ 2] (B)
+Draft       Also  [▧ 1] (C)        Also  [▧ 3] (C)
 ```
 
 A, B and C represent different screenshots, not text in the draft.
@@ -493,9 +493,9 @@ reopened, at 54, 80 and 130+ columns in light and dark themes.
   restores the deleted image. The log stays literal and adds no attachments.
 - **Edit the separator:** Paste two screenshots in succession. Delete the space,
   insert text and a newline, then undo. Check the submitted text and cursor.
-- **Compare:** Type `[Image 1]` next to the real chip. Only the attachment gets
-  chip styling and a preview. Switch between portrait and landscape images, then
-  try without graphics. The caption and edited line stay in place. The attached
+- **Compare:** Type `[▧ 1]` next to the real chip. Only the attachment gets chip
+  styling and a preview. Switch between portrait and landscape images, then try
+  without graphics. The caption and edited line stay in place. The attached
   pixels still reach Pi.
 
 ### 3. Retrieve identical captions with different screenshots
@@ -531,9 +531,9 @@ reopened, at 54, 80 and 130+ columns in light and dark themes.
   returns to the original draft and cursor. Paste in a second local session.
   Compare with dragging across the same content in the preview and the draft.
   Only real chips become paths on the clipboard and images on paste.
-- **Append:** Press `Enter` to combine two messages that each have an
-  `[Image 1]`. History closes and the editor regains focus. Both images remain
-  distinct. The new paragraph goes at the end, not at the cursor.
+- **Append:** Press `Enter` to combine two messages that each have an `[▧ 1]`.
+  History closes and the editor regains focus. Both images remain distinct. The
+  new paragraph goes at the end, not at the cursor.
 - **Undo, replace and undo again:** Each Undo restores the original text,
   cursor, collapsed pastes and images. Nothing submits.
 
