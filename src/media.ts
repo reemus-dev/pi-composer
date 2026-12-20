@@ -22,7 +22,7 @@ import {
   readSnapshot,
   SNAPSHOT,
   snapshotPath,
-} from "./paths.js";
+} from "./image-storage.js";
 
 export {MAX_IMAGE_BYTES};
 

@@ -8,8 +8,8 @@ import {
   type Picture,
   plain,
 } from "./draft.js";
+import {imagePath, snapshotPath} from "./image-storage.js";
 import {type Candidate, candidates, copies, MAX_IMAGE_BYTES} from "./media.js";
-import {imagePath, snapshotPath} from "./paths.js";
 import {clean, safeText} from "./text.js";
 
 export function pasteText(text: string) {

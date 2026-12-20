@@ -22,7 +22,7 @@ import {
   plain,
   slice,
 } from "./draft.js";
-import {imagePath} from "./paths.js";
+import {imagePath} from "./image-storage.js";
 
 // ─── Generated path lists ───
 

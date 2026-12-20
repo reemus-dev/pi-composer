@@ -11,7 +11,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import type {Picture} from "./draft.js";
-import {temporaryName} from "./paths.js";
+import {temporaryName} from "./image-storage.js";
 
 type Cached = {
   dimensions: ImageDimensions | null;

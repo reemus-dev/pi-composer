@@ -13,6 +13,7 @@ import {
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
+import {readSnapshot, snapshotPath} from "../src/image-storage.js";
 import {
   candidates,
   MAX_IMAGE_BYTES,
@@ -20,7 +21,6 @@ import {
   pastedText,
   PasteError,
 } from "../src/media.js";
-import {readSnapshot, snapshotPath} from "../src/paths.js";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
