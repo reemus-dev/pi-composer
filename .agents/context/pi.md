@@ -1,4 +1,4 @@
-# Pi 1.10.0 · Editor and delivery boundaries
+# Pi 1.11.0 · Editor and delivery boundaries
 
 The [editor design](design.md) describes the intended behavior. This guide
 records the architecture and the Pi constraints behind it. Source references are
@@ -6,7 +6,7 @@ relative to `node_modules/@earendil-works/`.
 
 ## Pi compatibility
 
-Develop and test against the pinned Pi version. Document the tested version in
+Develop and test against the pinned Pi version. Document the tested versions in
 the README without restricting which versions users can run.
 
 - Check for required functionality rather than specific Pi versions.
@@ -61,8 +61,8 @@ clicks and movement would disagree with the screen. Pi's own segmentation,
 layout, cursor setter and undo stack are private. Native Undo tracks pastes but
 not images or the stash. In a probe, a literal copy of `[paste #1 +12 lines]`
 expanded along with the real paste. See
-`pi-tui/dist/components/editor.d.ts:33–146` and
-`pi-tui/dist/components/editor.js:492–550,883–918,1755–1769`.
+`pi-tui/dist/components/editor.d.ts:33–150` and
+`pi-tui/dist/components/editor.js:500–560,823–858,1705–1721`.
 
 **Editor.** Extend `CustomEditor` for Pi's app callbacks, border hooks and
 embedded working status. Route configured keys to Pi's handlers or to draft
@@ -70,20 +70,28 @@ edits. Preserve Pi's shortcut priority. Read handlers at use time because Pi
 installs them after construction. Passing unhandled editing keys to
 `super.handleInput()` would edit a second buffer. See
 `pi-coding-agent/dist/modes/interactive/components/custom-editor.js:62–132` and
-`pi-coding-agent/dist/modes/interactive/interactive-mode.js:2401–2452`.
+`pi-coding-agent/dist/modes/interactive/interactive-mode.js:2408–2459`.
 
 **Shortcuts.** Pi keeps valid custom keys in `getUserBindings()` but only
 resolves its own action IDs. Check Composer's bindings at dispatch, not when
 creating the editor. Pi reloads the keybindings after `session_start` installs
 the new editor. See `pi-tui/dist/keybindings.js:156–220` and
-`pi-coding-agent/dist/modes/interactive/interactive-mode.js:5666–5669`.
+`pi-coding-agent/dist/modes/interactive/interactive-mode.js:5717–5720`.
 
 **Autocomplete.** Use Pi's provider and `SelectList`. Give the provider plain
 lines and cursor coordinates. Apply a result only to the draft and cursor it
-came from, and only when the change maps to an unambiguous text edit. Report
+came from, and only when the change maps to an unambiguous text edit. An item's
+`trigger` only opened the completion, such as the `@` of a file search. Leave it
+out of the draft, but put it back in what the provider sees while the user types
+on in that item, so completion continues inside a folder. Forget it on any other
+change, even if the text matches, because its draft position may no longer hold.
+Never strip an `@` Pi didn't mark: Pi 1.10 marks nothing and its file tools
+ignore a leading `@`, while Pi 1.11 tools treat it as part of the path. Report
 menu visibility through `isShowingAutocomplete()` and `capturesViewportInput` so
 other extensions and fullscreen navigation defer to the menu. See
-`pi-tui/dist/autocomplete.d.ts:17–29` and `pi-tui/dist/tui-alt-screen.js:486`.
+`pi-tui/dist/autocomplete.d.ts:1–11,23–35`,
+`pi-tui/dist/components/editor.js:1920–1990` and
+`pi-tui/dist/tui-alt-screen.js:486`.
 
 ## Text handoffs
 
@@ -99,8 +107,8 @@ other extensions and fullscreen navigation defer to the menu. See
   supply numbered paths and matching image blocks. Native Enter clears the
   editor and undo stack before `onSubmit`, while follow-up reads expanded text
   and clears separately. An `input` hook alone is too late to preserve a draft
-  on preparation failure. See `pi-tui/dist/components/editor.js:1121–1134` and
-  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:3894–3923`.
+  on preparation failure. See `pi-tui/dist/components/editor.js:1059–1076` and
+  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:3919–3948`.
 - **Slash commands:** Pi dispatches extension commands before `input`, then
   expands skills and prompt templates after it. `getCommands()` omits built-ins.
   Check `setupEditorSubmitHandler` against the reserved names in `message.ts` on
@@ -110,9 +118,9 @@ other extensions and fullscreen navigation defer to the menu. See
   text submission route. A receipt would leak to commands that bypass `input`.
   Keep command files separate from clipboard and prompt snapshots because
   `/export` can overwrite its argument. See `pi-coding-agent/dist/`:
-  `core/agent-session.js:1748–1756,1792–1807,1842–1853`,
+  `core/agent-session.js:1782–1790,1826–1841,1876–1887`,
   `core/prompt-templates.js` and
-  `modes/interactive/interactive-mode.js:5705–5747`.
+  `modes/interactive/interactive-mode.js:5756–5798`.
 - **External editor:** Pi writes expanded text to `prompt.md`. On a successful
   exit it strips one final newline before calling `setText`, even if the editor
   didn't write the file. Supply that extra newline. On failure Pi skips
@@ -121,12 +129,12 @@ other extensions and fullscreen navigation defer to the menu. See
   drawing the returned draft. Ignore submit or confirm during import and for the
   first 150 ms after drawing it, unless another action intervenes. This
   mitigates a second Return after `:wq`, not arbitrary terminal type-ahead. See
-  `interactive-mode.js:4010–4030` and `external-editor.js:6–43` in
+  `interactive-mode.js:4035–4058` and `external-editor.js:22–59` in
   `pi-coding-agent/dist/modes/interactive/`.
 - **Omitted images:** Given an unsupported image then a valid PNG, Pi's
   normalizer kept only the second and returned an unnumbered omission note.
   Never pair surviving blocks with earlier chips by position after an omission.
-  See `pi-coding-agent/dist/core/agent-session.js:1710–1727,1967–1980`.
+  See `pi-coding-agent/dist/core/agent-session.js:1744–1761,2001–2014`.
 
 ## Attachment recovery from Pi's queue
 
@@ -135,18 +143,18 @@ Use the
 Pi can hold text before the extension's `input` hook runs, both during
 compaction and when a second submission arrives before the first starts
 streaming. Preserve attachment identity before handing text to Pi. See
-`pi-coding-agent/dist/modes/interactive/interactive-mode.js:2890–2921,3650–3661,4157–4163`.
+`pi-coding-agent/dist/modes/interactive/interactive-mode.js:2897–2928,3675–3686,4185–4191`.
 
 On retrieval, Pi joins steering, follow-ups and the expanded draft with blank
 lines. Those lines also occur inside prompts. See
-`pi-coding-agent/dist/modes/interactive/interactive-mode.js:4101–4156`.
+`pi-coding-agent/dist/modes/interactive/interactive-mode.js:4129–4184`.
 
 When a compaction flush fails, Pi restores the whole original batch, even if
 some input hooks already ran. A delayed queue operation can leave both raw and
 transformed text for one receipt. Restore that draft once. On an uncertain
 retry, return the draft for review instead of silently dropping or resending it.
 Pi's pending count excludes the compaction queue. See
-`interactive-mode.js:4176–4241` and `agent-session.js:2116–2118`.
+`interactive-mode.js:4204–4269` and `agent-session.js:2150–2152`.
 
 ### Why Pi decides which messages to return
 
@@ -165,9 +173,9 @@ already holds. A path or a unique ID can identify the message but can't make
 withdrawal atomic.
 
 - `pi-agent-core/dist/agent-loop.js:88–129,188–202` takes queued messages before
-  `prepareNextTurn`. `pi-coding-agent/dist/core/agent-session.js:611–614` can
+  `prepareNextTurn`. `pi-coding-agent/dist/core/agent-session.js:641–644` can
   run compaction there.
-- `pi-coding-agent/dist/core/agent-session.js:801–826,1939–1965,2106–2113`
+- `pi-coding-agent/dist/core/agent-session.js:831–856,1973–1999,2140–2147`
   removes the first matching string at `message_start`, steering first.
   `clearQueue()` returns copies of the UI strings. The extension context exposes
   a pending flag, not an atomic list of withdrawn messages.
@@ -208,9 +216,9 @@ active turn. Never attach pixels based on a label, path, caption or submission
 order.
 
 See
-`pi-coding-agent/dist/core/agent-session.js:757–762,827–846,1011–1028,1794–1807`
+`pi-coding-agent/dist/core/agent-session.js:787–792,857–876,1041–1058,1828–1841`
 and
-`pi-coding-agent/dist/modes/interactive/interactive-mode.js:3017–3027,3062–3064`.
+`pi-coding-agent/dist/modes/interactive/interactive-mode.js:3024–3034,3069–3071`.
 
 ## History and navigation
 
@@ -218,22 +226,22 @@ and
   Recover a structured draft only when the text and destination match. Reload
   also replaces the module, not the TUI. Pass the stash, recent input and
   receipts through a one-use symbol on the TUI only for the same session. See
-  `interactive-mode.js:2083–2103,2401–2459,5625–5666` and
-  `agent-session.js:3159–3195`.
+  `interactive-mode.js:2088–2108,2408–2466,5676–5717` and
+  `agent-session.js:3193–3229`.
 - **`/fork`:** For a fork before a user entry, Pi passes the entry ID to the old
   session, then replaces the extension instance. The selected entry isn't in the
   new branch. Transfer the draft only on confirmed fork shutdown, keyed by TUI
   and destination file. Pi copies the old editor text during installation before
   writing the selected text, which can be empty. See
-  `pi-coding-agent/dist/core/agent-session-runtime.js:193–269` and
-  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:2401–2422,4844–4852`.
+  `pi-coding-agent/dist/core/agent-session-runtime.js:202–278` and
+  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:2408–2429,4880–4888`.
 - **`/tree`:** In a probe with identical sibling captions, the two
   `session_before_tree.preparation.targetId` values resolved to different
   recorded PNGs. Both navigations returned the same leaf and editor text.
   Capture the target before navigation. Allow for cancellation and check the
   draft before applying it. Pi skips a text write for an image-only result. See
-  `pi-coding-agent/dist/core/agent-session.js:3433–3484,3558–3568` and
-  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:4965–4975`.
+  `pi-coding-agent/dist/core/agent-session.js:3467–3518,3592–3602` and
+  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:5001–5011`.
 - **Original prompts:** Pi emits `input` before expansion. A compaction flush
   can emit several inputs without a streaming mode before `before_agent_start`
   fires for the first prompt. Never attribute that expansion to the last input.
@@ -251,18 +259,18 @@ and
   history, both `↑` and `Alt+Shift+↑` skip one exact text match per send in the
   current session, including queued input for directory cycling. Keep later
   literal copies and saved messages in other sessions. See
-  `interactive-mode.js:2882–2920,3407,3894–3924,4157–4160` and
-  `pi-tui/dist/components/editor.js:312–369` and
-  `pi-coding-agent/dist/core/session-manager.js:1103–1112,1143–1149`.
+  `interactive-mode.js:2889–2927,3414,3919–3949,4185–4188` and
+  `pi-tui/dist/components/editor.js:323–380` and
+  `pi-coding-agent/dist/core/session-manager.js:1114–1123,1154–1160`.
 - **Search:** Don't use `SessionManager.open()` for read-only search. It can
   initialize empty files or rewrite older formats. Directory-based listing is
   not checkout-wide search. A session can receive new messages long after its
   creation. Scan before choosing the newest project prompt. Reuse unchanged
   sessions in memory and read saved image bytes only for the selected result
   after discovery. See
-  `pi-coding-agent/dist/core/session-manager.js:687–705,739–745,1367–1386,1495–1536`.
+  `pi-coding-agent/dist/core/session-manager.js:689–707,741–747,1378–1397,1506–1547`.
 - **Picker:** Render History in the editor. A centered overlay floats over the
   transcript. Closing a non-overlay `ui.custom` restores expanded text with
   `setText`. Compare the original text before normalizing it or tabs and CRLF
   can flatten a structured draft. See
-  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:2489–2540`.
+  `pi-coding-agent/dist/modes/interactive/interactive-mode.js:2496–2547`.

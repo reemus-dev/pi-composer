@@ -65,8 +65,8 @@ Cleared                 ────────────── ↩  ◔ ─�
 
 - **Glyphs:** Prefer Unicode symbols that look centered and similarly sized in
   common monospace fonts. A one-cell width alone doesn't guarantee alignment.
-  Follow the [icon style setting](../../README.md#icon-style). Pi 1.10 can't
-  report the active font. Don't guess from the terminal name.
+  Follow the [icon style setting](../../README.md#icon-style). Pi can't report
+  the active font. Don't guess from the terminal name.
 - **Color:** Leave the toolbar background plain. Mute Undo, Redo, Stash and
   History. Accent Restore and Review attachments. The icon shape must
   distinguish actions without color.
@@ -441,7 +441,7 @@ history log, legacy import, screenshot archive or persistent draft store.
 
 ## Integration notes
 
-### Pi 1.10 · Queue recovery
+### Queue recovery
 
 Pi returns **text only**. It puts steering messages first, then follow-ups, then
 the existing draft. Keep enough temporary state to restore each message's own

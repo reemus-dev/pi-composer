@@ -24,6 +24,14 @@ type Menu = {
   accept: (item: AutocompleteItem) => boolean;
 };
 
+/** A trigger such as `@` that an accepted item left out of the draft. */
+type OmittedTrigger = {
+  text: string;
+  start: number;
+  /** Draft text up to the end of the item. Completion continues after it. */
+  completed: string;
+};
+
 export function coordinates({draft, cursor}: Snapshot) {
   const before = plain(slice(draft, 0, cursor));
   return {
@@ -46,6 +54,40 @@ function triggered(before: string, provider: AutocompleteProvider) {
     symbol === "#" ||
     provider.triggerCharacters?.includes(symbol)
   );
+}
+
+/**
+ * Returns the draft as the provider completed it, so completion can continue
+ * inside an accepted directory. Returns undefined once typing or deletion ends
+ * the item or changes the text up to its end.
+ */
+function withTrigger(
+  {draft, cursor}: Snapshot,
+  {text, start, completed}: OmittedTrigger,
+): Snapshot | undefined {
+  const token = plain(slice(draft, start, cursor));
+  if (
+    !plain(slice(draft, 0, cursor)).startsWith(completed) ||
+    !/^(?:"[^"]*|[^\s、。，．：；！？（）［］｛｝“”‘’…—]*)$/u.test(token)
+  ) {
+    return;
+  }
+
+  return {
+    draft: replace(draft, start, start, [text]).draft,
+    cursor: cursor + text.length,
+  };
+}
+
+function withoutTrigger(
+  {draft, cursor}: Snapshot,
+  text: string,
+  start: number,
+): Snapshot {
+  return {
+    draft: replace(draft, start, start + text.length, []).draft,
+    cursor: cursor - text.length,
+  };
 }
 
 function query(
@@ -146,6 +188,7 @@ export class Completion {
   private menu?: Menu;
   private request?: AbortController;
   private forced = false;
+  private omitted?: OmittedTrigger;
 
   constructor(options: Options) {
     this.options = options;
@@ -160,7 +203,13 @@ export class Completion {
     return this.menu !== undefined;
   }
 
+  /** Closes the menu and forgets the accepted item. Only typing continues it. */
   cancel() {
+    this.close();
+    this.omitted = undefined;
+  }
+
+  private close() {
     this.request?.abort();
     this.request = undefined;
     this.menu = undefined;
@@ -171,10 +220,13 @@ export class Completion {
     const provider = this.provider;
     if (!provider) return;
 
-    const snapshot = this.options.get();
+    const original = this.options.get();
+    const restored = this.omitted && withTrigger(original, this.omitted);
+    if (!restored) this.omitted = undefined;
+    const snapshot = restored ?? original;
     const context = query(snapshot, provider, force || this.forced);
     if (!context) {
-      this.cancel();
+      this.close();
       return;
     }
     const {lines, line, col, name, files} = context;
@@ -189,8 +241,8 @@ export class Completion {
       const {draft, cursor} = this.options.get();
       return (
         !signal.aborted &&
-        draft === snapshot.draft &&
-        cursor === snapshot.cursor
+        draft === original.draft &&
+        cursor === original.cursor
       );
     };
 
@@ -206,7 +258,7 @@ export class Completion {
 
     if (!current()) return;
     if (!suggestions || suggestions.items.length === 0) {
-      this.cancel();
+      this.close();
       this.options.render();
       return;
     }
@@ -214,10 +266,10 @@ export class Completion {
     const {items, prefix} = suggestions;
     const accept = (item: AutocompleteItem) => {
       if (!current()) return false;
-      this.cancel();
+      this.close();
       const result = provider.applyCompletion(lines, line, col, item, prefix);
       const next = edit(snapshot, prefix, result);
-      if (next) this.options.apply(next);
+      if (next) this.apply(next, snapshot.cursor - prefix.length, item);
       return next !== undefined;
     };
 
@@ -229,6 +281,44 @@ export class Completion {
     }
 
     this.options.render();
+  }
+
+  /**
+   * Applies an edit that inserted `item` at `start`, leaving out any trigger.
+   *
+   * Pi 1.11 marks the `@` of file items this way because its file tools read a
+   * leading `@` as part of the path. Pi 1.10 marks nothing and its tools strip
+   * it.
+   */
+  private apply(edited: Snapshot, at: number, item: AutocompleteItem) {
+    const {omitted} = this;
+
+    // The provider may complete only the end of a token whose trigger is back.
+    let completed = edited;
+    let start = at;
+    if (omitted && omitted.start < at) {
+      completed = withoutTrigger(edited, omitted.text, omitted.start);
+      start -= omitted.text.length;
+    }
+
+    const {trigger, value} = item;
+    const inserted = plain(slice(completed.draft, start, completed.cursor));
+    if (!trigger || !inserted.startsWith(trigger)) {
+      this.options.apply(completed);
+      return;
+    }
+
+    completed = withoutTrigger(completed, trigger, start);
+    // Changing the draft cancels completion, so remember the trigger afterwards.
+    this.options.apply(completed);
+    this.omitted = {
+      text: trigger,
+      start,
+      // Without the space after a file, so Backspace can resume the search.
+      completed:
+        plain(slice(completed.draft, 0, start)) +
+        inserted.slice(trigger.length, value.length),
+    };
   }
 
   private show(
@@ -263,7 +353,7 @@ export class Completion {
 
     const {keys} = this.options;
     if (keys.matches(data, "tui.select.cancel")) {
-      this.cancel();
+      this.close();
     } else if (
       keys.matches(data, "tui.select.up") ||
       keys.matches(data, "tui.select.down") ||

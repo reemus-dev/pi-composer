@@ -16,7 +16,11 @@ import {
   ModelRuntime,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import {ProcessTerminal, TuiAltScreen} from "@earendil-works/pi-tui";
+import {
+  CombinedAutocompleteProvider,
+  ProcessTerminal,
+  TuiAltScreen,
+} from "@earendil-works/pi-tui";
 import {Composer} from "../src/editor.js";
 
 // Pi exports only the type, so load the class to test its real default keys.
@@ -41,6 +45,7 @@ const Keys = module.KeybindingsManager;
 
 // What a terminal sends for each key.
 const ENTER = "\r";
+const TAB = "\t";
 const UP = "\u001B[A";
 const ALT_SHIFT_UP = "\u001B[1;4A";
 const ALT_S = "\u001Bs";
@@ -409,4 +414,51 @@ await test("live follow-up validates, sends and recalls the supplied structured 
   await setImmediate();
   assert.deepEqual(editor.handoff().current.draft, draft);
   editor.close();
+});
+
+await test("completing a path leaves out only a marked @, and continues inside a folder", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "editor-"));
+  const createEditor = await editorFactory(dir.path);
+  const image = {type: "image", mimeType: "image/png", data: "YWJj"} as const;
+
+  // Pi 1.10 file tools ignore a leading `@`. Pi 1.11 tools treat it as part of
+  // the path, so Pi marks it for the editor to leave out.
+  for (const trigger of [undefined, "@"]) {
+    const pi = new CombinedAutocompleteProvider([], dir.path);
+    const editor = createEditor();
+    editor.setAutocompleteProvider({
+      applyCompletion: pi.applyCompletion.bind(pi),
+      getSuggestions(lines, line, col) {
+        const prefix = /@\S*$|@"[^"]*$/u.exec(lines[line]!.slice(0, col))?.[0];
+        const label = {"@": "my docs/", '@"my docs/n': "note.md"}[prefix ?? ""];
+        if (!prefix || !label) return Promise.resolve(null);
+
+        const path = label === "note.md" ? "my docs/note.md" : label;
+        return Promise.resolve({
+          prefix,
+          items: [{value: `@"${path}"`, label, trigger}],
+        });
+      },
+    });
+    const complete = async (key: string) => {
+      editor.handleInput(key);
+      await setImmediate();
+      editor.handleInput(TAB);
+      return editor.handoff().current;
+    };
+
+    editor.restoreRejected([image, " "]);
+    const at = trigger ? "" : "@";
+    // Pi puts the cursor inside the closing quote of a folder.
+    const folder = ` ${at}"my docs/"`;
+    const inside = await complete("@");
+    assert.deepEqual(inside.draft, [image, folder]);
+    assert.equal(inside.cursor, folder.length);
+
+    const file = ` ${at}"my docs/note.md" `;
+    const done = await complete("n");
+    assert.deepEqual(done.draft, [image, file]);
+    assert.equal(done.cursor, file.length + 1);
+    editor.close();
+  }
 });

@@ -264,7 +264,7 @@ export function runsCommand(
   if (!text.startsWith("/")) return false;
   const [name, args] = text.slice(1).split(" ", 2);
   if (!name) return false;
-  // Pi 1.10 reserves /radius but disables its interactive handler.
+  // Pi reserves /radius but disables its interactive handler.
   if (!follow && name !== "radius" && BUILTINS.has(name)) {
     return (
       args === undefined ||
