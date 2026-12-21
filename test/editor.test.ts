@@ -77,6 +77,61 @@ async function editorFactory(
     );
 }
 
+await test("repeating a long paste expands only the last block and submits it once", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "editor-"));
+  const createEditor = await editorFactory(dir.path);
+  const editor = createEditor();
+  const submitted: string[] = [];
+  editor.onSubmit = (text) => {
+    submitted.push(text);
+  };
+
+  const first = "a".repeat(1100);
+  const second = "b".repeat(1200);
+  const paste = (text: string) =>
+    editor.handleInput(`\u001B[200~${text}\u001B[201~`);
+  paste(first);
+  const collapsed = editor.getText();
+  assert.notEqual(collapsed, first);
+  paste(second);
+  assert.notEqual(editor.getText(), collapsed + second);
+  paste(second);
+  assert.equal(editor.getText(), collapsed + second);
+
+  editor.handleInput("!");
+  editor.handleInput(ENTER);
+  assert.deepEqual(submitted, [first + second + "!"]);
+  editor.close();
+});
+
+await test("undoing an appended stash lets the user restore it again after sending", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "editor-"));
+  const createEditor = await editorFactory(dir.path);
+  const editor = createEditor(new Keys({"composer.stash": "alt+s"}));
+  const submitted: string[] = [];
+  editor.onSubmit = (text) => {
+    submitted.push(text);
+  };
+
+  editor.setText("aside");
+  editor.handleInput("\u001B[D");
+  editor.handleInput(ALT_S);
+  assert.equal(editor.getText(), "");
+  editor.handleInput("x");
+  editor.handleInput(ALT_S);
+  assert.equal(editor.getText(), "x\n\naside");
+  editor.handleInput(CTRL_MINUS);
+  assert.equal(editor.getText(), "x");
+  editor.handleInput(ENTER);
+  assert.deepEqual(submitted, ["x"]);
+
+  editor.handleInput(ALT_S);
+  assert.equal(editor.getText(), "aside");
+  editor.handleInput("!");
+  assert.equal(editor.getText(), "asid!e");
+  editor.close();
+});
+
 await test("recall includes failed prompts and commands, but not text Pi replays on startup", async () => {
   await using dir = await mkdtempDisposable(join(tmpdir(), "editor-"));
   const createEditor = await editorFactory(dir.path);
