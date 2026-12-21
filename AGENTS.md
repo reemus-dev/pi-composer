@@ -44,13 +44,11 @@ Keep `README.md` features current: concise bullets grouped by user task.
 
 **Read the [editor design](.agents/context/design.md)** before proposing,
 changing or reviewing editor behavior, layout or integration with Pi or
-Presentable. It includes review cases.
+Presentable.
 
 Before changing editor input, layout, state, submission, queue recovery or
-recall, read the
-[editor architecture and Pi integration notes](.agents/context/pi.md). For
-visual and implementation examples, see the
-[extension references](.agents/context/references.md).
+recall, or upgrading Pi, read the
+[editor architecture and Pi integration notes](.agents/context/pi.md).
 
 ## Development
 

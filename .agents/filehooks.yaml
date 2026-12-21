@@ -2,7 +2,6 @@
 # filehooks in the agent's harness. Only formatters, linters and typecheckers:
 # nothing here may start Pi or the demo.
 # filehooks.sh runs each check from the repository root.
-# [UNTIL] filehooks is published: link its repository here.
 
 continuation:
   turn_end:

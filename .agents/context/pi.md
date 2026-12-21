@@ -19,12 +19,23 @@ the README without restricting which versions users can run.
 
 Compatibility with every Pi release or extension combination is not a goal.
 
-**When upgrading Pi:** Run `mise run check`, then review cases 3–5 in
-[the editor design](design.md#review-cases--what-to-try-and-what-to-check).
-Check the synchronous queue read/write pair, image omission and resize notes,
-and session directory names and JSONL entries. Try a quoted template while idle
-and queued, then recall both after reopening. Types alone won't catch changes to
-these contracts.
+### Upgrading Pi
+
+Run `mise run check`, then use synthetic sessions to verify behavior that
+Composer's tests assume Pi provides:
+
+- **Queue:** Queue a follow-up before a steering message with the same caption
+  but a different image. Leave a third image in the draft. Verify Pi still reads
+  and replaces the draft synchronously, steering first. Try `Alt+↑` and `Esc`
+  separately. Only `Esc` should stop generation. Check each returned image
+  against its message after resubmission.
+- **Saved images:** Change or remove the source files, reopen the session and
+  recall through History and `/tree`. Verify Pi's saved pixels survive. Check
+  omission and resize notes so missing images can't shift later references.
+- **History:** Check session directory names and JSONL entries. Send a quoted
+  template while idle and queued. After reopening, recover both invocations with
+  their original spacing. Check that directory cycling restores the draft and
+  Project search excludes sibling worktrees.
 
 ## Editor architecture
 
