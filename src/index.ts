@@ -73,7 +73,7 @@ export default function composer(pi: ExtensionAPI) {
     },
   });
 
-  pi.registerMarkdownTransformer(
+  pi.registerMarkdownTransformer?.(
     (text, {messageId}) => {
       if (!text.includes("Image paths (Pi Composer):")) return text;
       if (!messageId) {

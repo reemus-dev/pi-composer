@@ -4,6 +4,21 @@ The [editor design](design.md) describes the intended behavior. This guide
 records the architecture and the Pi constraints behind it. Source references are
 relative to `node_modules/@earendil-works/`.
 
+## Pi compatibility
+
+Develop and test against the pinned Pi version. Document the tested version in
+the README without restricting which versions users can run.
+
+- Check for required functionality rather than specific Pi versions.
+- Skip optional operations when an API is unavailable and doing so is
+  straightforward.
+- Prefer simple, practical safeguards over compatibility layers, speculative
+  fallbacks or version-specific implementations.
+- Accept that other Pi versions and extensions may introduce incompatibilities.
+  Address concrete problems on their merits.
+
+Compatibility with every Pi release or extension combination is not a goal.
+
 **When upgrading Pi:** Run `mise run check`, then review cases 3–5 in
 [the editor design](design.md#review-cases--what-to-try-and-what-to-check).
 Check the synchronous queue read/write pair, image omission and resize notes,

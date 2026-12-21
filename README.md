@@ -5,6 +5,9 @@ reuse messages.**
 
 **Development preview.** Rex Composer integration is still planned.
 
+**Compatibility:** Tested with Pi 1.10.0. Other versions may work, but some
+features depend on Pi internals that can change between releases.
+
 ## Features
 
 ### Writing and editing
