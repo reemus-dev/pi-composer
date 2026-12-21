@@ -120,33 +120,6 @@ await test("identical images are sent once, and typed or pasted image labels sta
   assert.deepEqual(queue.retrieve(result.text, []), draft);
 });
 
-await test("pi-paster messages restore their images and keep a path the user typed", async () => {
-  await using dir = await mkdtempDisposable(join(tmpdir(), "legacy-"));
-  const image = await writeImage(dir.path, "example.png");
-  const label = "[#image 7]";
-  const body = `See ${image.path} and `;
-
-  const complete = `${body}${label}\n\nAttached image paths:\n- ${label}: ${image.path}`;
-  const draft = recorded(complete, [png]);
-  assert.deepEqual(draft, [body, image]);
-
-  // With one of two images omitted, nothing shows which label the other fits.
-  const partial = `${body}${label} [#image 9]\n\nAttached image paths:\n- ${label}: ${image.path}\n- [#image 9]: /old.png\n\n[Image omitted: unsupported image]`;
-  assert.deepEqual(recorded(partial, [png]), [
-    body,
-    {type: "missing"},
-    " ",
-    {type: "missing"},
-  ]);
-
-  // Sending the restored draft replaces pi-paster's list with Composer's.
-  const resent = await enqueue(new Submissions(() => []), draft);
-  assert.equal(
-    resent,
-    `${body}[Image 1]\n\nImage paths (Pi Composer):\nImage 1: ${image.path}`,
-  );
-});
-
 // ─── Queue retrieval and delivery ───
 
 await test("retrieval follows Pi's queue order, not the order of sending", async () => {

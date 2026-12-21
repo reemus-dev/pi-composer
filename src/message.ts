@@ -115,43 +115,6 @@ function appendImages(
   return join(result);
 }
 
-/**
- * Reads messages from pi-paster, which listed its nonconsecutive placeholder
- * IDs in reading order.
- *
- * Only a complete, unambiguous mapping identifies the generated lines.
- */
-function paster(text: string, images: readonly Picture[]) {
-  const header = "\n\nAttached image paths:\n";
-  const at = text.lastIndexOf(header);
-  if (at < 0) return;
-
-  const lines = text.slice(at + header.length).split("\n");
-  const body = text.slice(0, at);
-  const labels = [...body.matchAll(/\[#image \d+\]/gu)];
-  if (lines.length !== labels.length) return;
-
-  const complete = labels.length === images.length;
-  const parts: Part[] = [];
-  let start = 0;
-  for (const [i, label] of labels.entries()) {
-    const prefix = `- ${label[0]}: `;
-    const line = lines[i];
-    const image = images[i];
-    if (!line?.startsWith(prefix) || line.length === prefix.length) return;
-
-    parts.push(
-      body.slice(start, label.index),
-      complete && image?.data
-        ? {...image, path: line.slice(prefix.length)}
-        : {type: "missing"},
-    );
-    start = label.index + label[0].length;
-  }
-
-  return join(parts, [body.slice(start)]);
-}
-
 function invocation(text: string) {
   const skill = parseSkillBlock(text);
   return skill
@@ -166,11 +129,9 @@ export function recorded(text: string, images: readonly Picture[]): Draft {
 
   const clean = invocation(note ? text.slice(0, -note.length) : text);
   const footer = locations(clean);
-  const known = missing ? [] : images;
-  if (footer) return restore(footer.body, footer.entries, known);
-
-  const legacy = paster(clean, known);
-  if (legacy) return legacy;
+  if (footer) {
+    return restore(footer.body, footer.entries, missing ? [] : images);
+  }
 
   return images.length > 0
     ? appendImages(clean, images, missing)
