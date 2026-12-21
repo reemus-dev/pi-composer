@@ -47,15 +47,17 @@ recall, or upgrading Pi, read the
 
 ## Development
 
-| Task           | Command                                |
-| -------------- | -------------------------------------- |
-| Set up         | `mise install` then `mise run install` |
-| After changes  | `mise run fix` then `mise run check`   |
-| Try the editor | `mise run demo`                        |
+| Task                    | Command                                |
+| ----------------------- | -------------------------------------- |
+| Set up                  | `mise install` then `mise run install` |
+| After changes           | `mise run fix` then `mise run check`   |
+| Try the editor          | `mise run demo`                        |
+| Update the README image | `mise run screenshot`                  |
 
 The demo starts Pi in a temporary home with only Composer and no model. Use
 `mise run demo -- --sample` for simulated replies. Add `--extension <path>` to
-load another extension or `--light` for the light theme.
+load another extension, `--light` for the light theme or `--theme <path>` for a
+theme file.
 
 **Pi packages:** Pi provides them at runtime. List those imported by `src/` as
 peer dependencies and pin exact versions for development.

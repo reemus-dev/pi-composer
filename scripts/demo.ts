@@ -1,7 +1,7 @@
 import {spawnSync} from "node:child_process";
 import {mkdirSync, mkdtempSync, realpathSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {join, resolve} from "node:path";
+import {basename, join, resolve} from "node:path";
 import {parseArgs} from "node:util";
 
 if (!process.stdin.isTTY || !process.stdout.isTTY) {
@@ -9,14 +9,19 @@ if (!process.stdin.isTTY || !process.stdout.isTTY) {
 }
 
 const {
-  values: {light, sample, extension},
+  values: {light, theme, sample, extension},
 } = parseArgs({
   options: {
     light: {type: "boolean"},
+    theme: {type: "string"},
     sample: {type: "boolean"},
     extension: {type: "string", multiple: true, default: []},
   },
 });
+
+let themeName = light ? "light" : "dark";
+// Pi expects a theme file to carry its theme's name.
+if (theme) themeName = basename(theme, ".json");
 
 const project = resolve(import.meta.dirname, "..");
 const home = realpathSync(mkdtempSync(join(tmpdir(), "pi-composer-")));
@@ -26,7 +31,7 @@ writeFileSync(
   join(agent, "settings.json"),
   JSON.stringify({
     tuiMode: "fullscreen",
-    theme: light ? "light" : "dark",
+    theme: themeName,
     quietStartup: true,
   }),
 );
@@ -42,6 +47,7 @@ const result = spawnSync(
     "--no-context-files",
     "--no-prompt-templates",
     "--no-themes",
+    ...(theme ? ["--theme", resolve(theme)] : []),
     "--no-approve",
     "-e",
     project,
