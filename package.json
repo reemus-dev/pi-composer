@@ -6,6 +6,13 @@
   "keywords": [
     "pi-package"
   ],
+  "homepage": "https://github.com/reemus-dev/pi-composer#readme",
+  "bugs": "https://github.com/reemus-dev/pi-composer/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/reemus-dev/pi-composer.git"
+  },
   "files": [
     "src"
   ],
