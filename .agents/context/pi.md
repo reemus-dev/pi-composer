@@ -64,11 +64,11 @@ expanded along with the real paste. See
 `pi-tui/dist/components/editor.d.ts:33–146` and
 `pi-tui/dist/components/editor.js:492–550,883–918,1755–1769`.
 
-**Editor.** Extend `CustomEditor` for Pi's app callbacks, border hooks, embedded
-working status and Presentable's focus checks. Route configured keys to Pi's
-handlers or to draft edits. Preserve Pi's shortcut priority. Read handlers at
-use time because Pi installs them after construction. Passing unhandled editing
-keys to `super.handleInput()` would edit a second buffer. See
+**Editor.** Extend `CustomEditor` for Pi's app callbacks, border hooks and
+embedded working status. Route configured keys to Pi's handlers or to draft
+edits. Preserve Pi's shortcut priority. Read handlers at use time because Pi
+installs them after construction. Passing unhandled editing keys to
+`super.handleInput()` would edit a second buffer. See
 `pi-coding-agent/dist/modes/interactive/components/custom-editor.js:62–132` and
 `pi-coding-agent/dist/modes/interactive/interactive-mode.js:2401–2452`.
 
@@ -82,7 +82,7 @@ the new editor. See `pi-tui/dist/keybindings.js:156–220` and
 lines and cursor coordinates. Apply a result only to the draft and cursor it
 came from, and only when the change maps to an unambiguous text edit. Report
 menu visibility through `isShowingAutocomplete()` and `capturesViewportInput` so
-Presentable and fullscreen navigation defer to the menu. See
+other extensions and fullscreen navigation defer to the menu. See
 `pi-tui/dist/autocomplete.d.ts:17–29` and `pi-tui/dist/tui-alt-screen.js:486`.
 
 ## Text handoffs

@@ -171,7 +171,7 @@ export class Composer extends CustomEditor {
   }
 
   override isShowingAutocomplete() {
-    // Presentable defers transcript shortcuts while the editor owns a menu.
+    // Other extensions can defer their shortcuts while the editor owns a menu.
     return this.menu.active || !!this.panel;
   }
 

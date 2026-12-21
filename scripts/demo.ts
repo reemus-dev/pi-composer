@@ -9,12 +9,12 @@ if (!process.stdin.isTTY || !process.stdout.isTTY) {
 }
 
 const {
-  values: {light, sample, presentable},
+  values: {light, sample, extension},
 } = parseArgs({
   options: {
     light: {type: "boolean"},
     sample: {type: "boolean"},
-    presentable: {type: "boolean"},
+    extension: {type: "string", multiple: true, default: []},
   },
 });
 
@@ -54,7 +54,7 @@ const result = spawnSync(
           "faux/faux-1",
         ]
       : []),
-    ...(presentable ? ["-e", join(project, "../pi-presentable")] : []),
+    ...extension.flatMap((path) => ["-e", resolve(path)]),
   ],
   {
     cwd: home,

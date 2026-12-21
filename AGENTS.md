@@ -29,22 +29,17 @@ A custom input editor for Pi, loaded as an extension from `src/index.ts`.
   - If anything is missing, show exactly what needs fixing before sending.
 
 - **Pi integration and independence**: Preserve Pi's familiar editing controls.
-  Deliver a great editing experience without requiring other extensions. When
-  installed together, they should feel like parts of one application.
+  Deliver a great editing experience without requiring other extensions, and
+  work well alongside those people install.
 
 Keep `README.md` features current: concise bullets grouped by user task.
 
 ## Design
 
-| Component   | Owns                              |
-| ----------- | --------------------------------- |
-| Composer    | The draft                         |
-| Pi          | Delivery, sessions and navigation |
-| Presentable | How the conversation reads        |
+Composer owns the draft. Pi owns delivery, sessions and navigation.
 
 **Read the [editor design](.agents/context/design.md)** before proposing,
-changing or reviewing editor behavior, layout or integration with Pi or
-Presentable.
+changing or reviewing editor behavior, layout or integration with Pi.
 
 Before changing editor input, layout, state, submission, queue recovery or
 recall, or upgrading Pi, read the
@@ -59,8 +54,8 @@ recall, or upgrading Pi, read the
 | Try the editor | `mise run demo`                        |
 
 The demo starts Pi in a temporary home with only Composer and no model. Use
-`mise run demo -- --sample` for simulated replies. Add `--presentable` to load
-`../pi-presentable` or `--light` for the light theme.
+`mise run demo -- --sample` for simulated replies. Add `--extension <path>` to
+load another extension or `--light` for the light theme.
 
 **Pi packages:** Pi provides them at runtime. List those imported by `src/` as
 peer dependencies and pin exact versions for development.

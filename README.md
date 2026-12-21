@@ -68,11 +68,12 @@ In fullscreen Pi:
   only a path, it stays text.
 - Recover saved images even if the original files changed or disappeared.
 
-### Integration
+### Other extensions
 
-- Use Composer on its own or with Pi Presentable.
-- Use Composer instead of `pi-paster` and `prompt-recall`. Disable both to avoid
-  editor and shortcut conflicts.
+- Avoid running Composer with other extensions that replace Pi's editor or
+  handle image attachments. They can conflict.
+- Try [Pi Presentable](https://github.com/reemus-dev/pi-presentable) to make
+  Pi's conversations easier to read and navigate.
 
 ## Shortcuts and commands
 

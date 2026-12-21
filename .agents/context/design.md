@@ -20,7 +20,7 @@ current line.
 ── Working… ─────────── paste again to expand ─── ↩  ▽  ◔ ──
 Compare [▧ 1] with [▧ 2].
 Here is the failing run: [≡ +42 lines]
-──────────────────────────────────────────────── ↓ Latest ──
+────────────────────────────────────────────────────────────
 ```
 
 - **Idle:** Use no more rows than Pi's idle editor. Use the active theme, quiet
@@ -36,16 +36,13 @@ Here is the failing run: [≡ +42 lines]
 - **Top border:** Preserve Pi's working indicator on the left and hidden-line
   count in the center. Fit actions on the right, then a temporary hint in the
   remaining space. Omit what won't fit without adding a row or moving text.
-- **Bottom border:** Keep Pi's overflow count. Otherwise leave the full rule
-  free for Presentable's inspection hints, copy actions and `↓ Latest`.
+- **Bottom border:** Keep Pi's overflow count. Otherwise draw a plain,
+  full-width `─` rule and leave it free for other extensions.
 
 ### Keyboard priority
 
 1. **Pi first:** Questions, permissions, dialogs and autocomplete take priority.
-2. **During Presentable inspection:** Arrow keys and Enter act on the
-   transcript. Esc returns to editing without stopping the agent, retrieving
-   queued input or sending the draft.
-3. **While writing:** Preserve Pi's editing, commands, external editor and
+2. **While writing:** Preserve Pi's editing, commands, external editor and
    configured keys. The
    [shortcut reference](../../README.md#shortcuts-and-commands) lists Composer's
    defaults and optional bindings. Defer to Pi and other extensions when keys
@@ -309,19 +306,6 @@ command decide how to interpret the text, even if they ignore an argument.
 For both delivery methods, keep the draft and explain why if preparation fails.
 Keep images out of `!` shell commands.
 
-### Previews after submission
-
-**A thumbnail shows what Pi recorded, not what the model received.**
-
-- **Presentable** builds expandable thumbnails from recorded image blocks, live
-  and after reopening. Leave this to Presentable. It also preserves independent
-  previews, so adding one can show the same image twice.
-- **Stock Pi (design goal):** Offer a compact expandable preview if the recorded
-  images can be tied to the exact request without duplicating a preview.
-  Otherwise omit it.
-
-Never send a second message to the model just to show a preview.
-
 ## Return to a message · Queue, history and branches
 
 | Action                                | Result                                                  |
@@ -334,9 +318,8 @@ Never send a second message to the model just to show a preview.
 | `/tree`                               | Navigate with Pi and edit the selected user message.    |
 | `/fork`                               | Start a branch with the selected message ready to edit. |
 
-Fullscreen Pi uses `Ctrl+↑/↓` to scroll between prompts. Presentable takes
-`Ctrl+Alt+↑/↓` for jumps between requests and final replies before the editor
-sees those keys. Keep directory cycling distinct from both.
+Fullscreen Pi uses `Ctrl+↑/↓` to scroll between prompts. Keep directory cycling
+distinct.
 
 ### Restore the editable message
 
@@ -456,10 +439,7 @@ before Composer was installed and from earlier branches.
 Keep saved prompts, favorites and history editing out of recall. No separate
 history log, legacy import, screenshot archive or persistent draft store.
 
-## Integration notes · Pi and Presentable
-
-Composer replaces `pi-paster` and the history features of `prompt-recall`.
-Neither is a dependency.
+## Integration notes
 
 ### Pi 1.10 · Queue recovery
 
@@ -475,11 +455,3 @@ Draft       Also  [▧ 1] (C)        Also  [▧ 3] (C)
 ```
 
 A, B and C represent different screenshots, not text in the draft.
-
-### Presentable · Focus and borders
-
-- **Focus:** Presentable checks `instanceof CustomEditor`. Verify inspection and
-  copy controls with Composer loaded. Thumbnail zoom alone can work even when
-  Presentable doesn't recognize the editor.
-- **Bottom border:** Presentable checks for `─` across the full width before
-  adding its hints. A decorated rule won't match.
