@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {
   type Chip,
   type Draft,
@@ -7,6 +8,7 @@ import {
   type Part,
   type Picture,
   plain,
+  type Snapshot,
 } from "./draft.js";
 import {imagePath, snapshotPath} from "./image-storage.js";
 import {type Candidate, candidates, copies, MAX_IMAGE_BYTES} from "./media.js";
@@ -118,6 +120,64 @@ export async function reviewDraft(draft: Draft, cwd: string) {
       return join(parts);
     },
   );
+}
+
+// Pi types both callbacks as void, but its streaming submit and follow-up
+// handlers return the promise that queues the message. Observe rejections too.
+export async function invokeSubmit(action: () => unknown) {
+  await action();
+}
+
+// ─── Live external editing ───
+
+export function liveEdit(
+  {draft, cursor, selected}: Snapshot,
+  editor: {
+    valid: () => boolean;
+    finish: (snapshot?: Snapshot) => void;
+    submit: (
+      draft: Draft,
+      follow: boolean,
+      ready: () => boolean,
+    ) => void | Promise<void>;
+  },
+) {
+  const {valid} = editor;
+  const original: Snapshot = selected
+    ? {draft, cursor, selected}
+    : {draft, cursor};
+  let submitting = false;
+
+  return {
+    original,
+    valid,
+    finish(snapshot?: Snapshot) {
+      if (!valid()) {
+        editor.finish();
+        return false;
+      }
+      editor.finish(
+        snapshot && !isDeepStrictEqual(snapshot.draft, draft)
+          ? snapshot
+          : undefined,
+      );
+      return true;
+    },
+    async submit(snapshot: Snapshot, follow: boolean, ready: () => boolean) {
+      if (!valid()) return "External edit ended.";
+      if (submitting) return "Already submitting.";
+      submitting = true;
+      try {
+        if (!ready() || !valid()) return "External edit not ready.";
+        await editor.submit(snapshot.draft, follow, () => ready() && valid());
+        return null;
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      } finally {
+        submitting = false;
+      }
+    },
+  };
 }
 
 // ─── External editor ───

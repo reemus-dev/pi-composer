@@ -36,6 +36,8 @@ import {clean} from "./text.js";
 import {
   type Choices,
   externalEdit,
+  invokeSubmit,
+  liveEdit,
   pasteText,
   reviewDraft,
 } from "./transfer.js";
@@ -87,6 +89,7 @@ export class Composer extends CustomEditor {
 
   private alert = "";
 
+  private liveEdit?: {label: string};
   private readonly external = new AsyncLocalStorage<{
     original: Snapshot;
     edit: Awaited<ReturnType<typeof externalEdit>>;
@@ -138,6 +141,7 @@ export class Composer extends CustomEditor {
 
   close() {
     this.closed = true;
+    this.liveEdit = undefined;
     this.selection.clear();
     this.input.destroy();
     this.clearHover();
@@ -305,6 +309,7 @@ export class Composer extends CustomEditor {
       return;
     }
 
+    this.liveEdit = undefined;
     this.editing.reset();
     this.editing.current = {
       ...current,
@@ -437,6 +442,23 @@ export class Composer extends CustomEditor {
       this.suppressConfirmUntil = performance.now() + 150;
     }
 
+    if (this.liveEdit) {
+      const theme = this.ctx.ui.theme;
+      return [
+        this.border.render(
+          width,
+          0,
+          undefined,
+          theme,
+          this.borderColor,
+          false,
+          this.icons,
+        ),
+        theme.fg("muted", truncateToWidth(this.liveEdit.label, width)),
+        this.renderBottomBorder(width, 0),
+      ];
+    }
+
     if (this.panel instanceof Review) {
       const rows = this.panel.render(width, 1);
       if (this.alert) {
@@ -538,7 +560,7 @@ export class Composer extends CustomEditor {
       this.dismissHover();
     }
 
-    if (this.busy === "ignoreInput") return {handled: true};
+    if (this.liveEdit || this.busy === "ignoreInput") return {handled: true};
     if (event.type === "press" || event.type === "click") {
       this.editingKeys.cancelJump();
       this.suppressConfirmUntil = undefined;
@@ -665,7 +687,7 @@ export class Composer extends CustomEditor {
   }
 
   search() {
-    if (this.closed || this.panel || this.busy) return;
+    if (this.closed || this.panel || this.busy || this.liveEdit) return;
     const {draft} = this.editing.current;
 
     this.openPanel(
@@ -721,61 +743,105 @@ export class Composer extends CustomEditor {
     this.column = goal;
   }
 
+  // ─── Live external editing ───
+
+  beginExternalEdit(label: string) {
+    if (this.closed || this.liveEdit || this.panel) return;
+    if (this.busy || this.collecting || this.outgoing) return;
+
+    this.stopCycling();
+    this.menu.cancel();
+    this.resetHints();
+    const edit = {label: clean(label).replaceAll("\n", " ")};
+    this.liveEdit = edit;
+    this.tui.requestRender();
+
+    // A queue retrieval invalidates the snapshot, not the input lock. Enter
+    // must not submit the restored messages before the other editor sees them.
+    const original = this.editing.current;
+    return liveEdit(original, {
+      valid: () => this.liveEdit === edit && this.editing.current === original,
+      finish: (snapshot) => {
+        if (this.liveEdit !== edit) return;
+        this.liveEdit = undefined;
+        if (snapshot) this.change(() => this.editing.apply(snapshot));
+        else this.tui.requestRender();
+      },
+      submit: (draft, follow, ready) => this.submitDraft(draft, follow, ready),
+    });
+  }
+
   // ─── Submission ───
 
-  private send(text: string, follow: boolean) {
-    if (!text || !this.onSubmit) return;
+  private submit(follow = false) {
+    if (this.disableSubmit || !this.onSubmit) return;
 
-    const handler = follow
-      ? this.actionHandlers.get("app.message.followUp")
-      : undefined;
-
-    const {draft} = this.editing.current;
-    this.change(() => this.editing.reset());
-    this.outgoing = {text, draft, follow: !!handler};
     try {
-      if (handler) handler();
-      else this.onSubmit(text);
-    } finally {
-      this.outgoing = undefined;
+      const pending = this.submitDraft(this.editing.current.draft, follow);
+      if (pending) this.serialize(() => pending);
+    } catch (error) {
+      this.report(error);
     }
   }
 
-  private submit(follow = false) {
-    if (this.disableSubmit) return;
-
+  private submitDraft(draft: Draft, follow: boolean, ready?: () => boolean) {
     const original = this.editing.current;
-    const {draft} = original;
     const missing = numbered(draft).find(
       ({part}) => typeof part !== "string" && part.type === "missing",
     );
     if (missing) {
-      this.report(
+      throw new Error(
         `Remove or replace missing image ${missing.number} before sending.`,
       );
-      return;
     }
 
-    const text = plain(draft, "expanded").trim();
+    // Check before registering an image receipt or clearing the native draft.
+    const dispatch = (
+      message: string | Awaited<ReturnType<Submissions["prepare"]>>,
+    ) => {
+      if ((ready && !ready()) || this.editing.current !== original) {
+        throw new Error("Draft changed. Review it before sending.");
+      }
+      const handler = follow
+        ? this.actionHandlers.get("app.message.followUp")
+        : undefined;
+      const submit = this.onSubmit;
+      if (
+        this.closed ||
+        this.disableSubmit ||
+        !submit ||
+        (ready && follow && !handler)
+      ) {
+        throw new Error("Submission unavailable.");
+      }
+
+      const send = (text: string) => {
+        this.liveEdit = undefined;
+        this.change(() => this.editing.reset());
+        this.outgoing = {text, draft, follow: !!handler};
+        try {
+          const queued = invokeSubmit(handler ?? submit.bind(this, text));
+          if (ready) return queued;
+          void queued.catch((error: unknown) => this.report(error));
+        } finally {
+          this.outgoing = undefined;
+        }
+      };
+      if (typeof message === "string") return send(message);
+      return this.submissions.submit(message, !this.ctx.isIdle(), send);
+    };
+
     if (
       draft.every((part) => typeof part === "string" || part.type !== "image")
     ) {
-      this.send(text, follow);
-      return;
+      const text = plain(draft, "expanded").trim();
+      if (!text && !ready) return;
+      if (!text) throw new Error("Message is empty.");
+      return dispatch(text);
     }
 
     this.stopCycling();
-    this.serialize(async () => {
-      const message = await this.submissions.prepare(draft);
-      if (this.editing.current !== original) {
-        throw new Error("Draft changed. Review it before sending.");
-      }
-      if (!this.closed && this.onSubmit) {
-        this.submissions.submit(message, !this.ctx.isIdle(), (raw) =>
-          this.send(raw, follow),
-        );
-      }
-    });
+    return this.submissions.prepare(draft).then(dispatch);
   }
 
   // ─── Asynchronous changes ───
@@ -987,6 +1053,10 @@ export class Composer extends CustomEditor {
   private key(data: string) {
     if (this.closed || this.busy === "ignoreInput") return;
 
+    if (this.liveEdit) {
+      this.liveKey(data);
+      return;
+    }
     if (this.suppressesConfirm(data)) return;
 
     if (this.busy) {
@@ -1085,6 +1155,11 @@ export class Composer extends CustomEditor {
     }
   }
 
+  private liveKey(data: string) {
+    if (data.startsWith(START) || this.onExtensionShortcut?.(data)) return;
+    this.appKey(data);
+  }
+
   private appKey(data: string) {
     if (this.keys.matches(data, "app.interrupt")) {
       const interrupt =
@@ -1101,6 +1176,14 @@ export class Composer extends CustomEditor {
 
     for (const [key, handler] of this.actionHandlers) {
       if (key === "app.exit" || !this.keys.matches(data, key)) continue;
+      if (
+        this.liveEdit &&
+        (key === "app.clear" ||
+          key === "app.message.followUp" ||
+          key === "app.editor.external")
+      ) {
+        return true;
+      }
       if (key === "app.editor.external") {
         this.openExternal(handler);
         return true;

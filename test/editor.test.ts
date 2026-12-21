@@ -145,3 +145,137 @@ await test("reloading keeps the stash and queued images, and Undo can't discard 
 
   reloaded.close();
 });
+
+await test("a live edit leaves the native draft alone until one undoable return", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "editor-"));
+  const createEditor = await editorFactory(dir.path);
+  const editor = createEditor(new Keys({"composer.stash": "alt+s"}));
+  editor.setText("aside");
+  editor.handleInput(ALT_S);
+  editor.setText("draft");
+  editor.handleInput("\u001B[D");
+  const before = editor.handoff().current;
+  let interrupted = false;
+  editor.onEscape = () => {
+    interrupted = true;
+  };
+  editor.onSubmit = () => assert.fail("submitted while editing");
+  const edit = editor.beginExternalEdit("Editing elsewhere");
+  assert.ok(edit);
+  assert.deepEqual(edit.original, {draft: ["draft"], cursor: 4});
+  assert.equal(editor.beginExternalEdit("second"), undefined);
+  assert.match(editor.render(40).join("\n"), /Editing elsewhere/u);
+  for (const key of ["x", ALT_S, CTRL_MINUS, ENTER, "\u001B"]) {
+    editor.handleInput(key);
+  }
+  assert.ok(interrupted);
+  assert.ok(edit.finish({draft: ["draft"], cursor: 0}));
+  assert.equal(editor.handoff().current, before);
+
+  const next = editor.beginExternalEdit("Editing");
+  assert.ok(next);
+  assert.equal(edit.finish(), false);
+  assert.ok(next.finish({draft: ["returned"], cursor: 2}));
+  assert.equal(editor.getText(), "returned");
+  assert.equal(editor.getCursor().col, 2);
+  editor.handleInput(CTRL_MINUS);
+  assert.equal(editor.handoff().current, before);
+  editor.close();
+});
+
+await test("live submission checks readiness after image preparation and yields to queue retrieval", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "editor-"));
+  const createEditor = await editorFactory(dir.path);
+  const editor = createEditor(new Keys({"app.message.dequeue": "alt+s"}));
+  editor.setText("draft");
+  editor.onAction("app.message.dequeue", () =>
+    editor.setText(`queued\n\n${editor.getExpandedText()}`),
+  );
+  const sent: string[] = [];
+  editor.onSubmit = (text) => {
+    sent.push(text);
+  };
+  const edit = editor.beginExternalEdit("Editing");
+  assert.ok(edit);
+  const snapshot = {
+    draft: [{type: "image", mimeType: "image/png", data: "YWJj"}],
+    cursor: 1,
+  } as const;
+  let ready = true;
+  const pending = edit.submit(snapshot, false, () => ready);
+  ready = false;
+  assert.ok(await pending);
+  assert.ok(edit.valid());
+  assert.equal(editor.getText(), "draft");
+
+  const retry = edit.submit(snapshot, false, () => true);
+  editor.handleInput(ALT_S);
+  assert.ok(await retry);
+  assert.equal(edit.valid(), false);
+  editor.handleInput(ENTER);
+  assert.deepEqual(sent, []);
+  assert.equal(edit.finish(snapshot), false);
+  assert.equal(editor.getText(), "queued\n\ndraft");
+  assert.deepEqual(sent, []);
+
+  const next = editor.beginExternalEdit("Editing");
+  assert.ok(next);
+  const text = {
+    draft: ["send ", {type: "paste", text: "this"}],
+    cursor: 6,
+  } as const;
+  editor.disableSubmit = true;
+  assert.ok(await next.submit(text, false, () => true));
+  assert.ok(next.valid());
+  editor.disableSubmit = false;
+  assert.equal(await next.submit(text, false, () => true), null);
+  assert.deepEqual(sent, ["send this"]);
+  assert.equal(editor.getText(), "");
+  assert.equal(next.valid(), false);
+  Object.assign(editor, {
+    onSubmit: () => Promise.reject(new Error("Could not queue")),
+  });
+  const rejected = editor.beginExternalEdit("Editing");
+  assert.ok(rejected);
+  assert.equal(
+    await rejected.submit(text, false, () => true),
+    "Could not queue",
+  );
+  editor.close();
+});
+
+await test("live follow-up validates, sends and recalls the supplied structured draft", async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "editor-"));
+  const createEditor = await editorFactory(dir.path);
+  const editor = createEditor();
+  editor.setText("original");
+  editor.onSubmit = () => assert.fail("expected follow-up");
+  let raw = "";
+  editor.onAction("app.message.followUp", () => {
+    raw = editor.getExpandedText();
+    editor.addToHistory(raw);
+  });
+  const edit = editor.beginExternalEdit("Editing");
+  assert.ok(edit);
+  assert.match(
+    (await edit.submit(
+      {draft: [{type: "missing"}], cursor: 1},
+      true,
+      () => true,
+    )) ?? "",
+    /missing image 1/u,
+  );
+  assert.ok(edit.valid());
+  const draft = [
+    "check ",
+    {type: "image", mimeType: "image/png", data: "YWJj"},
+  ] as const;
+  assert.equal(await edit.submit({draft, cursor: 7}, true, () => true), null);
+  assert.equal(edit.valid(), false);
+  assert.match(raw, /^check \[Image 1\]\n\n\[composer:/u);
+  assert.equal(editor.getExpandedText(), "");
+  editor.handleInput(UP);
+  await setImmediate();
+  assert.deepEqual(editor.handoff().current.draft, draft);
+  editor.close();
+});
