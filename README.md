@@ -3,7 +3,7 @@
 **Pi Composer replaces Pi's input editor to make it easier to write, revise and
 reuse messages.**
 
-**Development preview.** Rex Composer integration is still planned.
+**Development preview.**
 
 **Compatibility:** Tested with Pi 1.10.0. Other versions may work, but some
 features depend on Pi internals that can change between releases.

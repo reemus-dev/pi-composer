@@ -456,7 +456,7 @@ before Composer was installed and from earlier branches.
 Keep saved prompts, favorites and history editing out of recall. No separate
 history log, legacy import, screenshot archive or persistent draft store.
 
-## Integration notes · Pi, Presentable and Rex
+## Integration notes · Pi and Presentable
 
 Composer replaces `pi-paster` and the history features of `prompt-recall`.
 Neither is a dependency.
@@ -483,14 +483,6 @@ A, B and C represent different screenshots, not text in the draft.
   Presentable doesn't recognize the editor.
 - **Bottom border:** Presentable checks for `─` across the full width before
   adding its hints. A decorated rule won't match.
-
-### Rex Composer · Paste followed by Enter
-
-Preserve ordinary multiline paste followed by Enter. Rex inserts at the cursor,
-so it can submit an existing draft along with the paste.
-
-Manual input looks identical. Don't infer intent from timing. Conflict handling,
-attachment transfer and acceptance checks need a future coordinated handoff.
 
 ## Review cases · What to try and what to check
 
@@ -570,9 +562,10 @@ reopened, at 54, 80 and 130+ columns in light and dark themes.
 
 ### 7. Switch between writing and reading
 
-- **Try:** Send a multiline paste followed by Enter as Rex does. With a mixed
-  draft, try a native question and external edit. In Presentable, inspect a sent
-  image, expand it with Enter and return to editing.
+- **Try:** Paste multiple lines into an empty draft and then into an existing
+  draft. Press Enter immediately after each paste. With a mixed draft, try a
+  native question and external edit. In Presentable, inspect a sent image,
+  expand it with Enter and return to editing.
 - **Check:** The paste and Enter produce one submission. Inspection neither
   submits nor retrieves input. The draft and cursor stay intact. Copy hints and
   `↓ Latest` fit on the plain bottom rule without adding a row.

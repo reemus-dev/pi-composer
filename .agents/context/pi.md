@@ -80,16 +80,15 @@ Presentable and fullscreen navigation defer to the menu. See
   expands real pastes. Keep generated paths out of ordinary reads. Treat
   incoming text as literal unless a known handoff identifies the original
   attachments.
-- **Submit:** Enter and Turnpad share `submitDraft()` for both normal and
-  follow-up submissions. Prepare the draft before clearing anything. Pass it
-  through Pi's normal submit or follow-up handler. Expose the outgoing text only
-  on follow-up's first expanded read. `/reload` and other commands can
-  synchronously read the cleared draft to initialize a replacement editor. For
-  rich prompts, use `input` to supply numbered paths and matching image blocks.
-  Native Enter clears the editor and undo stack before `onSubmit`, while
-  follow-up reads expanded text and clears separately. An `input` hook alone is
-  too late to preserve a draft on preparation failure. See
-  `pi-tui/dist/components/editor.js:1121–1134` and
+- **Submit:** Use `submitDraft()` for both normal and follow-up submissions.
+  Prepare the draft before clearing anything. Pass it through Pi's normal submit
+  or follow-up handler. Expose the outgoing text only on follow-up's first
+  expanded read. `/reload` and other commands can synchronously read the cleared
+  draft to initialize a replacement editor. For rich prompts, use `input` to
+  supply numbered paths and matching image blocks. Native Enter clears the
+  editor and undo stack before `onSubmit`, while follow-up reads expanded text
+  and clears separately. An `input` hook alone is too late to preserve a draft
+  on preparation failure. See `pi-tui/dist/components/editor.js:1121–1134` and
   `pi-coding-agent/dist/modes/interactive/interactive-mode.js:3894–3923`.
 - **Slash commands:** Pi dispatches extension commands before `input`, then
   expands skills and prompt templates after it. `getCommands()` omits built-ins.

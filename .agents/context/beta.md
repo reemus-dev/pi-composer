@@ -41,7 +41,7 @@ Paths below are relative to `src/` unless noted.
 
 ## 2. Make external editing reversible
 
-Check Neovim now and reuse these cases for a future Rex external-editor mode:
+Try these cases in Neovim:
 
 - **Open and return** (`transfer.ts`, `editor.ts`). Expand pastes for editing. A
   no-op save, quit or failed launch preserves the exact draft, including a final
@@ -70,10 +70,6 @@ Check Neovim now and reuse these cases for a future Rex external-editor mode:
 - **Temporary images.** Copy the same screenshot across sessions. Check that the
   private snapshot is reused, that a changed file never substitutes new pixels
   and that recall works after the temporary file disappears.
-- **Keep Rex's two actions distinct.** Editing a file should return a draft
-  without sending. Rex's current generic Send pastes at Pi's cursor and presses
-  Enter. Try it with an empty and a nonempty draft. A live handoff needs
-  explicit conflict handling and confirmation from Pi, not a timing heuristic.
 
 ## 3. Make editing and recall predictable
 

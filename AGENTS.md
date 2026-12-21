@@ -43,8 +43,8 @@ Keep `README.md` features current: concise bullets grouped by user task.
 | Presentable | How the conversation reads        |
 
 **Read the [editor design](.agents/context/design.md)** before proposing,
-changing or reviewing editor behavior, layout or integration with Pi,
-Presentable or Rex. It includes review cases.
+changing or reviewing editor behavior, layout or integration with Pi or
+Presentable. It includes review cases.
 
 Before changing editor input, layout, state, submission, queue recovery or
 recall, read the
