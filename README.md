@@ -11,7 +11,7 @@ reuse messages.**
 
 - Keep large pastes compact. Paste the same text again to expand it in place.
 - Stash a draft for this session and restore it with a click.
-- Undo an edit or recover a cleared draft.
+- Undo and redo edits, including clearing a draft.
 - Edit the full text in your external editor without losing attachments.
 - Keep Pi's theme, familiar shortcuts and autocomplete.
 
@@ -70,6 +70,8 @@ In fullscreen Pi:
 
 | Action                            | Top-right button | Default shortcut | Slash command       |
 | --------------------------------- | ---------------- | ---------------- | ------------------- |
+| Undo                              | `↩`              | Pi’s Undo        | —                   |
+| Redo                              | `↪`              | `Alt+R`          | —                   |
 | Stash or restore a draft          | `▽` / `△`        | —                | —                   |
 | Review attachments                | `◫`              | —                | —                   |
 | Prompt history                    | `◔`              | —                | `/composer-history` |
@@ -97,11 +99,16 @@ Composer uses the first matching setting:
 Add the bindings you want to `~/.pi/agent/keybindings.json`, then run `/reload`.
 Pi and other extensions take priority. Use `[]` to disable a shortcut.
 
+Composer honors Pi's `tui.editor.undo` bindings. Set `composer.undo` to add
+another Undo shortcut just for Composer.
+
 This example uses `Ctrl+↑/↓` for directory history and keeps `Ctrl+Shift+↑/↓`
 for scrolling between prompts in fullscreen Pi:
 
 ```json
 {
+  "composer.undo": "alt+u",
+  "composer.redo": "ctrl+shift+z",
   "composer.stash": "alt+s",
   "composer.review": "alt+j",
   "composer.history": "alt+h",

@@ -83,7 +83,7 @@ export function settingsPanel(
     const lines = [muted(source())];
     for (const option of ["unicode", "nerd"] as const) {
       const i = ICONS[option];
-      const sample = `${LABELS[option].padEnd(11)}${i.review} ${i.undo} ${i.stash} ${i.restore} ${i.history}  ${i.image} ${i.paste}  ${i.focus} ${i.checked} ${i.unchecked}`;
+      const sample = `${LABELS[option].padEnd(11)}${i.review} ${i.undo} ${i.redo} ${i.stash} ${i.restore} ${i.history}  ${i.image} ${i.paste}  ${i.focus} ${i.checked} ${i.unchecked}`;
       lines.push(
         theme.fg(current[scope] === option ? "accent" : "muted", sample),
       );

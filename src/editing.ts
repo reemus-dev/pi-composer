@@ -48,6 +48,9 @@ function lineBoundary(text: string, backwards: boolean) {
 export class Editing {
   current: State = {draft: [], cursor: 0};
   private readonly undoStates: State[] = [];
+  private readonly redoStates: State[] = [];
+  /** Keep Redo intact until the user commits to a recalled prompt. */
+  private browsingFrom?: State;
   private readonly kills: Draft[] = [];
   /** Kind of the last edit. Repeated edits of one kind share an Undo step. */
   private last?: Change;
@@ -56,7 +59,7 @@ export class Editing {
   private repeat?: string;
 
   get cleared() {
-    const previous = this.undoStates.at(-1);
+    const previous = this.browsingFrom ?? this.undoStates.at(-1);
     return (
       this.current.draft.length === 0 &&
       previous !== undefined &&
@@ -66,7 +69,11 @@ export class Editing {
   }
 
   get canUndo() {
-    return this.undoStates.length > 0;
+    return this.browsingFrom !== undefined || this.undoStates.length > 0;
+  }
+
+  get canRedo() {
+    return !this.browsingFrom && this.redoStates.length > 0;
   }
 
   get canExpand() {
@@ -77,14 +84,27 @@ export class Editing {
     this.repeat = undefined;
   }
 
-  private save(before: State) {
-    this.undoStates.push(before);
+  private pushUndo(state: State) {
+    this.undoStates.push(state);
     if (this.undoStates.length > 200) this.undoStates.shift();
+  }
+
+  private finishBrowsing() {
+    if (!this.browsingFrom) return;
+    this.pushUndo(this.browsingFrom);
+    this.browsingFrom = undefined;
+    this.redoStates.length = 0;
+  }
+
+  private save() {
+    this.finishBrowsing();
+    this.redoStates.length = 0;
+    this.pushUndo(this.current);
   }
 
   apply(next: Snapshot, action?: Change) {
     const {stash} = this.current;
-    if (!action || this.last !== action) this.save(this.current);
+    if (!action || this.last !== action) this.save();
     this.last = action;
     this.current = {...next, stash};
     this.dismiss();
@@ -92,19 +112,16 @@ export class Editing {
 
   reset(draft: Draft = []) {
     this.current = {...end(draft), stash: this.current.stash};
+    this.browsingFrom = undefined;
     this.undoStates.length = 0;
+    this.redoStates.length = 0;
     this.last = undefined;
     this.dismiss();
   }
 
   browse(s: Snapshot, original: Snapshot) {
-    const saved = this.undoStates.at(-1);
-    if (s === original) {
-      if (saved === original) this.undoStates.pop();
-    } else if (saved !== original) {
-      // The cursor may have moved while the first history entry loaded.
-      this.save(original);
-    }
+    if (this.browsingFrom !== original) this.finishBrowsing();
+    this.browsingFrom = s === original ? undefined : original;
     this.current = {...s, stash: this.current.stash};
     this.last = undefined;
     this.dismiss();
@@ -114,7 +131,7 @@ export class Editing {
     const {draft, cursor, stash, selected} = this.current;
     if (!stash && draft.length === 0) return;
 
-    this.save(this.current);
+    this.save();
     if (stash) {
       this.current =
         draft.length > 0
@@ -129,8 +146,21 @@ export class Editing {
   }
 
   undoEdit() {
+    this.finishBrowsing();
     const restored = this.undoStates.pop();
-    if (restored) this.current = restored;
+    if (!restored) return;
+    this.redoStates.push(this.current);
+    this.current = restored;
+    this.last = undefined;
+    this.dismiss();
+  }
+
+  redoEdit() {
+    if (this.browsingFrom) return;
+    const restored = this.redoStates.pop();
+    if (!restored) return;
+    this.pushUndo(this.current);
+    this.current = restored;
     this.last = undefined;
     this.dismiss();
   }

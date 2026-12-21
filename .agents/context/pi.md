@@ -14,7 +14,7 @@ these contracts.
 ## Editor architecture
 
 ```text
-Pi actions and callbacks ⇄ Composer editor ⇄ Draft and Undo
+Pi actions and callbacks ⇄ Composer editor ⇄ Draft and edit history
                                 │                 │
                                 └── Layout ◀──────┘
                                      Rows, cursor and click targets
@@ -24,9 +24,9 @@ Pi actions and callbacks ⇄ Composer editor ⇄ Draft and Undo
 missing images. Store the content, not the display labels. Derive numbers in
 reading order. A cursor can sit between text graphemes (whole characters such as
 `👩‍💻`) or on either side of a chip, never inside one. Replace a range of this
-sequence for typing, deletion, completion, paste, restore and recall. Undo
-restores the draft, cursor and any stash change together. Share immutable image
-data across snapshots.
+sequence for typing, deletion, completion, paste, restore and recall. Undo and
+Redo restore the draft, cursor and any stash change together. Share immutable
+image data across snapshots.
 
 **Layout.** Map draft positions to terminal cells once per layout. Use that map
 for wrapping, vertical movement, rendering and clicks. A single placeholder

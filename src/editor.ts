@@ -643,6 +643,7 @@ export class Composer extends CustomEditor {
 
     this.change(() => {
       if (action === "undo") this.editing.undoEdit();
+      else if (action === "redo") this.editing.redoEdit();
       else this.editing.toggleStash();
     });
   }

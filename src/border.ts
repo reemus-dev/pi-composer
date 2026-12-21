@@ -3,7 +3,13 @@ import {visibleWidth} from "@earendil-works/pi-tui";
 import type {Editing} from "./editing.js";
 import type {Icons} from "./icons.js";
 
-export type Action = "history" | "stash" | "restore" | "undo" | "review";
+export type Action =
+  | "history"
+  | "stash"
+  | "restore"
+  | "undo"
+  | "redo"
+  | "review";
 type Indicator = Parameters<CustomEditor["setWorkingStatusIndicator"]>[0];
 
 function hint(editing: Editing, hover?: Action) {
@@ -16,6 +22,8 @@ function hint(editing: Editing, hover?: Action) {
         : "Restore draft";
     case "undo":
       return editing.cleared ? "Undo clear" : "Undo";
+    case "redo":
+      return "Redo";
     case "history":
       return "Prompt history";
     case "review":
@@ -67,6 +75,7 @@ export class Border {
       button("history", icons.history);
       if (editing.current.stash) button("restore", icons.restore);
       else if (editing.current.draft.length > 0) button("stash", icons.stash);
+      if (editing.canRedo) button("redo", icons.redo);
       if (editing.canUndo) button("undo", icons.undo);
       if (review) button("review", icons.review);
     }

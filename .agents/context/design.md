@@ -54,12 +54,13 @@ Here is the failing run: [≡ +42 lines]
 ### Top-right actions
 
 Keep History four cells from the right edge, even in an empty draft. Add Stash
-or Restore, Undo and Review attachments to its left as they become available.
-Each target includes the blank cell on either side of its icon.
+or Restore, Redo, Undo and Review attachments to its left as they become
+available. Each target includes the blank cell on either side of its icon.
 
 ```text
 Empty                   ───────────────── ◔ ──
 Writing with edits      ─────────── ↩  ▽  ◔ ──
+After one Undo          ──────── ↩  ↪  ▽  ◔ ──
 Possible image paths    ──────── ◫  ↩  ▽  ◔ ──
 Draft just stashed      ─────────── ↩  △  ◔ ──
 Cleared                 ────────────── ↩  ◔ ──
@@ -69,9 +70,9 @@ Cleared                 ────────────── ↩  ◔ ─�
   common monospace fonts. A one-cell width alone doesn't guarantee alignment.
   Follow the [icon style setting](../../README.md#icon-style). Pi 1.10 can't
   report the active font. Don't guess from the terminal name.
-- **Color:** Leave the toolbar background plain. Mute Undo, Stash and History.
-  Accent Restore and Review attachments. The icon shape must distinguish actions
-  without color.
+- **Color:** Leave the toolbar background plain. Mute Undo, Redo, Stash and
+  History. Accent Restore and Review attachments. The icon shape must
+  distinguish actions without color.
 - **Hover, when supported:** Change the fill and brighten the icon only in the
   three target cells. Show the action's name to the left of the controls. Use
   `Append stashed draft` for Restore in a nonempty draft and `Undo clear` after
@@ -86,10 +87,12 @@ Cleared                 ────────────── ↩  ◔ ─�
   end without moving the current cursor. Consume the stash only on success. One
   Undo restores both the previous draft and the stash. Sending a message never
   triggers restore.
-- **Undo:** Show the button whenever keyboard Undo is available. Both perform
-  the same edit. After Pi's clear shortcut (`Ctrl+C` by default) clears the
-  draft, one Undo restores it and leaves the stash alone. Copying a selection
-  must not clear the draft. There is no Clear button.
+- **Undo and Redo:** Show each button when its action is available. Restore the
+  draft, cursor, chip selection and stash together. A new edit clears Redo.
+  Moving the cursor or cycling back to the original draft preserves it. After
+  Pi's clear shortcut (`Ctrl+C` by default) clears the draft, one Undo restores
+  it and leaves the stash alone. Copying a selection must not clear the draft.
+  There is no Clear button.
 
 ### Inline chips · Images and collapsed pastes
 
@@ -329,10 +332,11 @@ notes. Never use a preview or a matching caption as proof of image identity.
 
 - **Queue:** Preserve Pi's native queue retrieval and interruption behavior.
   Restore each message Pi returns with its original attachments. Leave delivery
-  decisions to Pi. Start a new Undo history at the combined draft. Pi has
-  emptied the queue and there is no Redo. If an extension rewrites the text but
-  leaves the generated path list, mark the unresolved attachments as missing.
-  Don't try to reverse arbitrary extension transformations.
+  decisions to Pi. Start a new edit history at the combined draft. Pi has
+  emptied the queue, so Undo must not discard the retrieved messages. If an
+  extension rewrites the text but leaves the generated path list, mark the
+  unresolved attachments as missing. Don't try to reverse arbitrary extension
+  transformations.
 - **Directory cycling:** Start anywhere in the draft. Use the exact working
   directory across sessions, not the whole checkout. Include input waiting in
   this session's queue. Put the cursor at the end of each recalled prompt. Stop

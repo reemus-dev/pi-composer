@@ -1,6 +1,7 @@
 const unicode = {
   review: "◫",
   undo: "↩",
+  redo: "↪",
   stash: "▽",
   restore: "△",
   history: "◔",
@@ -17,9 +18,11 @@ const unicode = {
 export const ICONS = {
   unicode,
   nerd: {
-    // Codicons: attach, discard, git_stash, git_stash_pop, history, chevron_right.
+    // Font Awesome: undo, repeat.
+    undo: "",
+    redo: "",
+    // Codicons: attach, git_stash, git_stash_pop, history, chevron_right.
     review: "",
-    undo: "",
     stash: "",
     restore: "",
     history: "",

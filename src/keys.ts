@@ -26,6 +26,8 @@ const SHORTCUTS = [
   ["stash"],
   ["review"],
   ["history"],
+  ["undo"],
+  ["redo", "alt+r"],
   ["previousPrompt", "alt+shift+up"],
   ["nextPrompt", "alt+shift+down"],
 ] as const;
