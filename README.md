@@ -38,7 +38,11 @@ In fullscreen Pi:
 - Preview an image by clicking its inline label or moving the cursor onto it.
 - Copy text and images together from History or a selection in fullscreen Pi.
   Composer makes temporary copies so you can paste into another local session.
-- Refer to an image several times. Send it once and keep distinct file paths.
+- Send pixels and local paths with messages, skills and prompt templates that
+  use one `$@` or `$ARGUMENTS` slot without invoking another prompt. Repeated
+  references share one image block.
+- Use images with any other slash command. Composer replaces each chip in place
+  with a path to a private temporary copy. The command decides how to use it.
 - See which images are missing and fix them before sending.
 
 ### Message history and recall
@@ -55,9 +59,10 @@ In fullscreen Pi:
 ### Message recovery
 
 - Recover recent failed submissions, including their images.
-- Retrieve queued messages with their images, whether you interrupt the agent or
-  let it continue.
-- Keep attachments when you revisit a message or fork a session.
+- Retrieve queued messages with their attachments, whether you interrupt the
+  agent or let it continue.
+- Keep attachments when you revisit a message or fork a session. If Pi saved
+  only a path, it stays text.
 - Recover saved images even if the original files changed or disappeared.
 
 ### Integration

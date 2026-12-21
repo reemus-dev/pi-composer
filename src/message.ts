@@ -11,7 +11,6 @@ import {
   parseSkillBlock,
   stripFrontmatter,
   type Theme,
-  VERSION,
 } from "@earendil-works/pi-coding-agent";
 import {
   type Draft,
@@ -20,9 +19,9 @@ import {
   type Part,
   type Picture,
   plain,
-  slice,
 } from "./draft.js";
 import {imagePath} from "./image-storage.js";
+import {inlinePaths} from "./media.js";
 
 // ─── Generated path lists ───
 
@@ -270,7 +269,7 @@ function withPaths(draft: Draft, paths: string[]) {
  * Pi's interactive commands, which `getCommands()` leaves out.
  *
  * [UNTIL] Pi exposes them there. When updating Pi, check this list against
- * `setupEditorSubmitHandler`, then update the version in `imageCommand`.
+ * `setupEditorSubmitHandler`.
  */
 const BUILTINS = new Set(
   `settings model tree thinking scoped-models export import share bug copy name
@@ -316,75 +315,83 @@ export function runsCommand(
   );
 }
 
-function imageCommand(
-  text: string,
-  name: string,
-  available: ReturnType<ExtensionAPI["getCommands"]>,
-) {
-  // Extension dispatch splits on a literal space, templates on any whitespace.
-  const dispatch = text.slice(1).split(" ", 1)[0];
-  const command = available.find((entry) => entry.name === name);
+function expandPastes(draft: Draft) {
+  return join(
+    draft.map((part) =>
+      typeof part !== "string" && part.type === "paste" ? part.text : part,
+    ),
+  );
+}
 
-  // `BUILTINS` is only checked against this Pi version. In any other, an unknown
-  // name could be a new built-in command, which can't take images. A name with a
-  // slash is a path.
+/**
+ * Returns the prompt for image blocks, or undefined to let Pi handle inline
+ * paths.
+ */
+async function richPrompt(draft: Draft, commands: ExtensionAPI["getCommands"]) {
+  const [first, ...rest] = expandPastes(draft);
+  if (typeof first !== "string") return draft;
+  const text = first.trimStart();
+  if (text.startsWith("!")) {
+    throw new Error("Shell commands cannot include images.");
+  }
+
+  const prefix = /^\/(\S+)(\s*)/u.exec(text);
+  const name = prefix?.[1];
+  if (!name) return draft;
+
+  const available = commands();
+  // Pi dispatches extensions before input, splitting on a literal space.
+  const dispatch = text.slice(1).split(" ", 1)[0];
   if (
     BUILTINS.has(name) ||
     available.some(
       (entry) =>
         entry.source === "extension" &&
         (entry.name === dispatch || entry.name === name),
-    ) ||
-    (!command && !name.includes("/") && VERSION !== "1.10.0")
+    )
   ) {
-    throw new Error("Send images with a message, skill or prompt template.");
+    return;
   }
 
-  if (command?.source === "skill" && dispatch !== name) return;
-  return command;
+  // An unregistered name with another slash is a filesystem path.
+  const command = available.find((entry) => entry.name === name);
+  if (!command) return name.includes("/") ? draft : undefined;
+
+  if (!prefix[2]) return;
+
+  const args = join([text.slice(prefix[0].length)], rest);
+  if (command.source === "skill") {
+    if (dispatch !== name) return;
+    return join([`/${name} `], args);
+  }
+
+  return richTemplate(command.sourceInfo.path, args, available);
 }
 
 /**
- * Fills in a template before the chips are numbered and the paths are added.
- *
- * Pi expands skills and templates after input. Skills keep their argument
- * intact, but templates split it on whitespace and can reorder or drop parts,
- * so images need a template with a single whole-message slot.
+ * Substitute once before numbering. Pi's own expansion can split or drop
+ * arguments.
  */
-async function promptDraft(
-  draft: Draft,
-  commands: ExtensionAPI["getCommands"],
+async function richTemplate(
+  path: string,
+  args: Draft,
+  available: ReturnType<ExtensionAPI["getCommands"]>,
 ) {
-  const text = plain(draft, "expanded").trimStart();
-  if (text.startsWith("!")) {
-    throw new Error("Shell commands cannot include images.");
+  // Pi can still expand its cached template if the file is no longer readable.
+  let template: string;
+  try {
+    template = stripFrontmatter(await readFile(path, "utf8"));
+  } catch {
+    return;
   }
 
-  const name = /^\/(\S+)/u.exec(text)?.[1];
-  if (!name) return draft;
-
-  const available = commands();
-  const command = imageCommand(text, name, available);
-  if (!command) return draft;
-
-  const first = draft[0];
-  const prefix =
-    typeof first === "string" ? /^\s*\/\S+\s+/u.exec(first)?.[0] : undefined;
-  if (!prefix) throw new Error("Put a space after the command name.");
-
-  const args = slice(draft, prefix.length);
-  if (command.source === "skill") return join([`/${name} `], args);
-
-  const template = stripFrontmatter(
-    await readFile(command.sourceInfo.path, "utf8"),
+  // Match Pi's argument syntax, not unrelated expressions such as ${HOME}.
+  const slots = template.match(
+    /\$(?:@|ARGUMENTS|\d+|\{(?:\d+|ARGUMENTS|@):-[^}]*\}|\{@:\d+(?::\d+)?\})/gu,
   );
-
-  const slots = template.match(/\$(?:@|ARGUMENTS|\d+|\{)/gu);
   const slot = slots?.[0];
   if (slots?.length !== 1 || (slot !== "$@" && slot !== "$ARGUMENTS")) {
-    throw new Error(
-      "Images need a template with one $@ or $ARGUMENTS placeholder.",
-    );
+    return;
   }
 
   const at = template.indexOf(slot);
@@ -399,7 +406,7 @@ async function promptDraft(
       (entry) => entry.name === next && entry.source !== "extension",
     )
   ) {
-    throw new Error("Nested prompts cannot include images.");
+    return;
   }
 
   return expanded;
@@ -538,8 +545,15 @@ export class Submissions {
     for (const id of previous.consumed) this.consumed.add(id);
   }
 
-  async prepare(draft: Draft) {
-    const prompt = await promptDraft(draft, this.commands);
+  async prepare(draft: Draft): Promise<Prepared> {
+    const prompt = await richPrompt(draft, this.commands);
+    if (!prompt) {
+      return {
+        text: (await inlinePaths(draft, "command")).trim(),
+        draft,
+        images: [],
+      };
+    }
 
     const images: Picture[] = [];
     const sources = new Map<number, Map<string | undefined, Promise<string>>>();
@@ -588,6 +602,9 @@ export class Submissions {
   }
 
   submit<T>(prepared: Prepared, busy: boolean, send: (raw: string) => T) {
+    // Only image blocks need a receipt. Commands can consume the text before input.
+    if (prepared.images.length === 0) return send(prepared.text);
+
     const id = randomUUID();
     const raw = `${plain(prepared.draft, "expanded").trim()}\n\n[composer:${id}]`;
     this.pending.set(id, {
@@ -608,10 +625,7 @@ export class Submissions {
     return [...this.pending.values()].flatMap((item) => {
       if (!inQueue(item) && !(item.mode === "waiting" && item.held)) return [];
       const {draft, time, images} = item;
-      const parts = draft.map((part) =>
-        typeof part !== "string" && part.type === "paste" ? part.text : part,
-      );
-      return [{draft: join(parts), time, images: images.length}];
+      return [{draft: expandPastes(draft), time, images: images.length}];
     });
   }
 

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import {mkdtempDisposable, writeFile} from "node:fs/promises";
+import {mkdtempDisposable, readFile, unlink, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
 import {type Draft, type Picture, plain} from "../src/draft.js";
+import {snapshotPath} from "../src/image-storage.js";
 import {recorded, Submissions, visiblePrompt} from "../src/message.js";
 import {externalEdit} from "../src/transfer.js";
 
@@ -38,7 +39,11 @@ async function enqueue(queue: Submissions, draft: Draft) {
   return input.text;
 }
 
-function command(name: string, source: "skill" | "prompt", path: string) {
+function command(
+  name: string,
+  source: "skill" | "prompt" | "extension",
+  path: string,
+) {
   return {
     name,
     source,
@@ -348,7 +353,30 @@ await test("external editing separates files with identical images, and reviews 
   ]);
 });
 
-// ─── Skills and prompt templates ───
+// ─── Slash commands ───
+
+await test("an extension gets inline snapshots without a receipt, even while Pi is busy", async (t) => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "review-"));
+  const image = await writeImage(dir.path, "before edit.png");
+  const queue = new Submissions(() => [
+    command("review", "extension", "/review.ts"),
+  ]);
+  const paste = {
+    type: "paste",
+    text: `Literal [Image 1] ${image.path}\n`,
+  } as const;
+  const draft = ['/review "', image, '"   ', paste, image];
+  const raw = await hold(queue, draft);
+  const path = raw.split('"')[1];
+  assert.ok(path);
+  assert.equal(raw, `/review "${path}"   ${paste.text}${path}`);
+  assert.notEqual(path, await snapshotPath(image));
+  assert.notEqual(path, image.path);
+  t.after(() => unlink(path));
+  await writeFile(image.path, "changed");
+  assert.equal(await readFile(path, "base64"), image.data);
+  assert.deepEqual(queue.queued(), []);
+});
 
 await test("queued skills return as typed, without absorbing nearby messages or quotes", async () => {
   const queue = new Submissions(() => [
@@ -420,29 +448,33 @@ await test("a template with an image keeps the path list out of its arguments", 
   await using dir = await mkdtempDisposable(join(tmpdir(), "template-"));
   const image = await writeImage(dir.path, "example.png");
   const path = join(dir.path, "review.md");
-  await writeFile(path, "Review $ARGUMENTS please");
+  await writeFile(path, "Review ${HOME} $ARGUMENTS please");
   const queue = new Submissions(() => [command("review", "prompt", path)]);
 
   const draft = ["/review Check ", image];
   const queued = await enqueue(queue, draft);
   assert.deepEqual(recorded(queued, [png]), [
-    "Review Check ",
+    "Review ${HOME} Check ",
     image,
     " please",
   ]);
   assert.deepEqual(queue.retrieve(queued, []), draft);
 });
 
-await test("an image is rejected in a nested template or one with separate arguments", async () => {
+await test("Pi receives the original invocation with inline paths for nested and positional templates", async (t) => {
   await using dir = await mkdtempDisposable(join(tmpdir(), "template-"));
   const image = await writeImage(dir.path, "example.png");
   const path = join(dir.path, "review.md");
   const queue = new Submissions(() => [command("review", "prompt", path)]);
-  const draft = ["/review Check ", image];
+  const prefix = '/review "two words"   ';
+  const draft = [prefix, image];
 
-  await writeFile(path, "/review $ARGUMENTS");
-  await assert.rejects(queue.prepare(draft), /Nested/u);
-
-  await writeFile(path, "Review $2 then $1");
-  await assert.rejects(queue.prepare(draft), /placeholder/u);
+  for (const template of ["/review $ARGUMENTS", "Review $2 then $1"]) {
+    await writeFile(path, template);
+    const raw = await hold(queue, draft);
+    assert.ok(raw.startsWith(prefix));
+    const snapshot = raw.slice(prefix.length);
+    assert.equal(await readFile(snapshot, "base64"), image.data);
+    t.after(() => unlink(snapshot));
+  }
 });

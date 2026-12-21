@@ -454,13 +454,23 @@ export async function pastedPaths(
 let copying = Promise.resolve();
 
 export function copyDraft(read: () => Draft | Promise<Draft>) {
-  const next = copying.then(read).then(writeDraft);
+  const next = copying.then(read).then(inlinePaths).then(copyToClipboard);
   copying = next.catch(() => {});
   return next;
 }
 
-async function writeDraft(draft: Draft) {
-  const copy = oncePerKey(snapshotPath, (picture) => picture.data);
+/**
+ * Clipboard text and slash arguments use the captured pixels, not mutable
+ * source files.
+ */
+export async function inlinePaths(
+  draft: Draft,
+  use: "shared" | "command" = "shared",
+) {
+  const copy = oncePerKey(
+    (picture: Picture) => snapshotPath(picture, use),
+    (picture) => picture.data,
+  );
   const pieces = await Promise.all(
     draft.map(async (part) => {
       if (typeof part === "string") return part;
@@ -471,7 +481,7 @@ async function writeDraft(draft: Draft) {
       return copy(part);
     }),
   );
-  await copyToClipboard(pieces.join(""));
+  return pieces.join("");
 }
 
 export async function* copies(text: string) {

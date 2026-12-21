@@ -65,24 +65,29 @@ Presentable and fullscreen navigation defer to the menu. See
   expands real pastes. Keep generated paths out of ordinary reads. Treat
   incoming text as literal unless a known handoff identifies the original
   attachments.
-- **Submit:** Prepare a snapshot for both Enter and follow-up before clearing
-  anything. Pass it through Pi's normal submit or follow-up handler. Expose the
-  outgoing text only on follow-up's first expanded read. `/reload` and other
-  commands can synchronously read the cleared draft to initialize a replacement
-  editor. Only the submission gets numbered paths. Use `input` to supply the
-  matching image blocks. Native Enter clears the editor and undo stack before
-  `onSubmit`, while follow-up reads expanded text and clears separately. An
-  `input` hook alone is too late to preserve a draft on preparation failure. See
+- **Submit:** Enter and Turnpad share `submitDraft()` for both normal and
+  follow-up submissions. Prepare the draft before clearing anything. Pass it
+  through Pi's normal submit or follow-up handler. Expose the outgoing text only
+  on follow-up's first expanded read. `/reload` and other commands can
+  synchronously read the cleared draft to initialize a replacement editor. For
+  rich prompts, use `input` to supply numbered paths and matching image blocks.
+  Native Enter clears the editor and undo stack before `onSubmit`, while
+  follow-up reads expanded text and clears separately. An `input` hook alone is
+  too late to preserve a draft on preparation failure. See
   `pi-tui/dist/components/editor.js:1121–1134` and
   `pi-coding-agent/dist/modes/interactive/interactive-mode.js:3894–3923`.
 - **Slash commands:** Pi dispatches extension commands before `input`, then
   expands skills and prompt templates after it. `getCommands()` omits built-ins.
   Check `setupEditorSubmitHandler` against the reserved names in `message.ts` on
-  Pi upgrades. Skills keep their argument. Templates split arguments on
-  whitespace and can omit or reorder them. For image prompts, substitute one
-  whole-message slot before generating the path list. See
-  `pi-coding-agent/dist/core/agent-session.js:1748–1756,1792–1807` and
-  `pi-coding-agent/dist/core/prompt-templates.js`.
+  Pi upgrades. Skills keep their argument. Templates can omit or reorder
+  arguments. Substitute a single whole-message slot before generating the path
+  list. Otherwise pass the original invocation with inline paths through the
+  text submission route. A receipt would leak to commands that bypass `input`.
+  Keep command files separate from clipboard and prompt snapshots because
+  `/export` can overwrite its argument. See `pi-coding-agent/dist/`:
+  `core/agent-session.js:1748–1756,1792–1807,1842–1853`,
+  `core/prompt-templates.js` and
+  `modes/interactive/interactive-mode.js:5705–5747`.
 - **External editor:** Pi writes expanded text to `prompt.md`. On a successful
   exit it strips one final newline before calling `setText`, even if the editor
   didn't write the file. Supply that extra newline. On failure Pi skips
@@ -215,8 +220,10 @@ and
 - **Arrow history:** `getBranch()` walks a branch, while `getEntries()` includes
   earlier branches. Deduplicate the editable prompts, not Pi's rendered labels.
   Keep exact entry lookup for `/tree`. Pi calls `addToHistory` synchronously for
-  submitted input and also replays it while building the transcript. Save only
-  the original draft during the submit callback, never a generated receipt. See
+  submitted input and also replays it while building the transcript. Recall the
+  original draft from the submit callback, never a generated receipt. For inline
+  paths, skip the first exact copy of the submitted invocation in arrow history
+  while the original draft is still in memory. See
   `interactive-mode.js:2882–2920,3407,3894–3924,4157–4160` and
   `pi-tui/dist/components/editor.js:312–369` and
   `pi-coding-agent/dist/core/session-manager.js:1103–1112,1143–1149`.

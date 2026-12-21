@@ -201,7 +201,7 @@ that case. For intact copies, one Undo removes the entire pasted selection.
 ### Edit and preview
 
 Capture the pixels **when attached**. Show `[▧ N]` in the draft and History
-preview. Keep `[Image N]` in plain text and messages sent to Pi.
+preview. Use `[Image N]` in plain editor reads and prompts with image blocks.
 
 | Action                   | Result                                     |
 | ------------------------ | ------------------------------------------ |
@@ -258,7 +258,11 @@ If the message should contain an image but Composer can't recover it reliably:
 
 ## Send · What reaches Pi and what appears in the conversation
 
-### Send both pixels and a path
+### Send pixels and paths when Pi can carry both
+
+Use image blocks for ordinary prompts, `/skill:name` and prompt templates with
+one `$@` or `$ARGUMENTS` slot that don't invoke another prompt. Insert the draft
+into the slot as written, preserving quotes and spacing.
 
 Send **one image block per distinct image**, in order of first reference.
 Repeated references share a number. List each distinct matching source path once
@@ -280,20 +284,30 @@ An agent may have the path but no access to the parent conversation.
   cannot lock others out. Leave cleanup to the OS. Recall must still work after
   the file disappears.
 
-**Skills and templates:** Allow images with `/skill:name` and file-based prompt
-templates that have one `$@` or `$ARGUMENTS` slot and don't invoke another
-prompt. Insert the draft as one argument, preserving its spacing. Keep the draft
-and explain the restriction for other templates, shell commands and extension
-commands.
-
 Generate the numbered list of paths once per submission. Keep it and Pi's
 coordinate mapping note in the saved message and model context. In the
 conversation, hide the path list and show Pi's full resize note in the theme's
 muted color. Leave warnings at normal contrast. Keep generated notes and paths
 out of the editable draft.
 
-**If preparation fails**, explain why and keep the draft. **If Pi later omits an
-image**, report the omission.
+**If Pi later omits an image**, report the omission.
+
+### Pass inline paths to other slash commands
+
+For built-ins, extensions, other templates and unknown slash names, give Pi what
+the user would have typed with paths in place of chips:
+
+```text
+Draft   /review Compare [▧ 1] with "[▧ 2]"
+To Pi   /review Compare /…/a.png with "/…/b.png"
+```
+
+Expand collapsed pastes. Preserve literal labels, paths, spacing and quotes. Use
+a fresh private copy per distinct image in the submission. Let Pi and the
+command decide how to interpret the text, even if they ignore an argument.
+
+For both delivery methods, keep the draft and explain why if preparation fails.
+Keep images out of `!` shell commands.
 
 ### Previews after submission
 
@@ -343,7 +357,9 @@ notes. Never use a preview or a matching caption as proof of image identity.
   at the oldest prompt without wrapping.
 - **Recent input:** Keep up to 20 distinct unrecorded submissions and commands
   in memory. Include them on `↑` so a later send doesn't replace a failed draft.
-  Keep shell and extension commands out of cross-session history.
+  Keep shell and extension commands out of cross-session history. Restore chips
+  from the original draft when Pi adds a command to recent history. A path alone
+  in the queue or a saved message stays text.
 - **Both kinds of cycling:** Editing a result ends cycling. Moving past the
   newest entry restores the original draft, including the cursor, collapsed
   pastes and images.

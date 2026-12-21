@@ -273,7 +273,7 @@ export class Composer extends CustomEditor {
           (item) => item.name === name && item.source === "extension",
         ));
 
-    this.prompts.remember(this.outgoing.draft, command);
+    this.prompts.remember(this.outgoing.draft, command, text);
   }
 
   recorded(text: string, count: number) {

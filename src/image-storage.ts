@@ -167,13 +167,29 @@ export async function readSnapshot(
 
 // ─── Writing ───
 
-export async function snapshotPath(picture: Picture): Promise<string> {
+export async function snapshotPath(
+  picture: Picture,
+  use: "shared" | "command" = "shared",
+): Promise<string> {
   const extension = /^image\/(png|jpeg|gif|webp|bmp)$/u.exec(
     picture.mimeType,
   )?.[1];
   if (!extension) throw new TypeError("Unsupported image format.");
 
   const bytes = Buffer.from(picture.data, "base64");
+
+  // /export can overwrite its argument and stops at unquoted whitespace.
+  // Give commands their own files and prefer a path that stays one argument.
+  if (use === "command") {
+    const directory = /\s/u.test(DIRECTORY)
+      ? join(SHARED_ROOT, "images")
+      : DIRECTORY;
+    await checkDirectory(directory, "create");
+    const path = join(directory, `command-${randomUUID()}.${extension}`);
+    await writeFile(path, bytes, {mode: 0o600, flag: "wx"});
+    return path;
+  }
+
   const base = join(DIRECTORY, `copy-${hash("sha256", bytes)}`);
   await checkDirectory(DIRECTORY, "create");
 

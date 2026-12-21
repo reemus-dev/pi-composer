@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {mkdtempDisposable, writeFile} from "node:fs/promises";
+import {mkdtempDisposable, unlink, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
@@ -46,7 +46,10 @@ const ALT_S = "\u001Bs";
 /** Character 45 (-) with modifier 5 (Ctrl), in the Kitty keyboard protocol. */
 const CTRL_MINUS = "\u001B[45;5u";
 
-async function editorFactory(cwd: string) {
+async function editorFactory(
+  cwd: string,
+  session = SessionManager.inMemory(cwd),
+) {
   const models = await ModelRuntime.create({
     authPath: join(cwd, "auth.json"),
     modelsPath: null,
@@ -56,7 +59,7 @@ async function editorFactory(cwd: string) {
     [],
     createExtensionRuntime(),
     cwd,
-    SessionManager.inMemory(cwd),
+    session,
     new ModelRegistry(models),
   ).createContext();
 
@@ -100,6 +103,45 @@ await test("recall includes failed prompts and commands, but not text Pi replays
   }
 
   editor.close();
+});
+
+await test("Up recalls the original chip, but a saved slash invocation alone stays text", async (t) => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), "editor-"));
+  const session = SessionManager.inMemory(dir.path);
+  const createEditor = await editorFactory(dir.path, session);
+  const editor = createEditor();
+  let sent = "";
+  editor.onSubmit = (text) => {
+    sent = text;
+    editor.addToHistory(text);
+  };
+  const draft = [
+    "/unknown ",
+    {type: "image", mimeType: "image/png", data: "YWJj"},
+  ] as const;
+  const edit = editor.beginExternalEdit("Editing");
+  assert.ok(edit);
+  assert.equal(await edit.submit({draft, cursor: 0}, false, () => true), null);
+  assert.match(sent, /^\/unknown .+\.png$/u);
+  t.after(() => unlink(sent.slice("/unknown ".length)));
+
+  // Pi records an unrecognized command as a user message after submission.
+  editor.recorded(sent, 0);
+  session.appendMessage({
+    role: "user",
+    content: sent,
+    timestamp: Date.now() + 1,
+  });
+  editor.handleInput(UP);
+  await setImmediate();
+  assert.deepEqual(editor.handoff().current.draft, draft);
+  editor.close();
+
+  const reopened = createEditor();
+  reopened.handleInput(UP);
+  await setImmediate();
+  assert.deepEqual(reopened.handoff().current.draft, [sent]);
+  reopened.close();
 });
 
 await test("reloading keeps the stash and queued images, and Undo can't discard a retrieved message", async () => {

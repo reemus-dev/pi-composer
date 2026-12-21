@@ -495,7 +495,12 @@ async function* files(
 
 // ─── Prompt history ───
 
-type Recent = {draft: Draft; prompt: Prompt; command: boolean};
+type Recent = {
+  draft: Draft;
+  prompt: Prompt;
+  command: boolean;
+  submitted: string;
+};
 
 export class History {
   private readonly saved = new Map<string, Saved>();
@@ -511,7 +516,7 @@ export class History {
    * Pi reports submitted input before authentication, but not a failed
    * preflight.
    */
-  remember(draft: Draft, command: boolean) {
+  remember(draft: Draft, command: boolean, submitted: string) {
     const session = {
       id: this.ctx.sessionManager.getSessionId(),
       cwd: this.ctx.cwd,
@@ -542,7 +547,7 @@ export class History {
       (entry) => entry.prompt.key === item.key,
     );
     if (duplicate >= 0) this.recent.splice(duplicate, 1);
-    this.recent.unshift({draft, prompt: item, command});
+    this.recent.unshift({draft, prompt: item, command, submitted});
     if (this.recent.length > 20) this.recent.pop();
   }
 
@@ -584,10 +589,18 @@ export class History {
   }
 
   branch() {
+    // Pi can record a path-only invocation alongside the draft kept by addToHistory.
+    // Skip its first exact echo, not a later literal submission of the same text.
+    const echoes = new Set(
+      this.recent.flatMap(({prompt: item, submitted, command}) =>
+        item.images && !command ? [submitted] : [],
+      ),
+    );
     const branch = this.ctx.sessionManager
       .getBranch()
-      .toReversed()
-      .flatMap((entry) => this.live(entry) ?? []);
+      .flatMap((entry) => this.live(entry) ?? [])
+      .filter((item) => item.images > 0 || !echoes.delete(item.text))
+      .toReversed();
 
     const recent = this.recent.map((entry) => entry.prompt);
     return newest(new Map(), [...recent, ...branch]).toSorted(
