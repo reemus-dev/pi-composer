@@ -1,5 +1,9 @@
 import type {CustomEditor, Theme} from "@earendil-works/pi-coding-agent";
-import {visibleWidth} from "@earendil-works/pi-tui";
+import {
+  truncateToWidth,
+  type TuiMouseEvent,
+  visibleWidth,
+} from "@earendil-works/pi-tui";
 import type {Editing} from "./editing.js";
 import type {Icons} from "./icons.js";
 
@@ -30,6 +34,54 @@ function hint(editing: Editing, hover?: Action) {
       return "Review attachments";
     case undefined:
       return editing.canExpand ? "paste again to expand" : "";
+  }
+}
+
+const EDIT_HERE = " Edit here ";
+
+export class ExternalEditRow {
+  private buttonStart?: number;
+
+  constructor(
+    private readonly label: string,
+    private readonly reclaim?: () => void,
+  ) {}
+
+  render(width: number, theme: Theme, border: Border, icons: Icons) {
+    const rule = (line: string) => theme.fg("borderMuted", line);
+    this.buttonStart =
+      this.reclaim && width >= EDIT_HERE.length
+        ? width - EDIT_HERE.length
+        : undefined;
+    const label = truncateToWidth(
+      this.label,
+      this.buttonStart ?? width,
+      "…",
+      true,
+    );
+    const button =
+      this.buttonStart === undefined
+        ? ""
+        : theme.bg("selectedBg", theme.fg("accent", EDIT_HERE));
+    return [
+      border.render(width, 0, undefined, theme, rule, false, icons),
+      theme.bg("customMessageBg", theme.fg("muted", label)) + button,
+      rule("─".repeat(width)),
+    ];
+  }
+
+  handleMouse(event: TuiMouseEvent) {
+    if (
+      event.type === "click" &&
+      event.button === "left" &&
+      event.y === 1 &&
+      this.buttonStart !== undefined &&
+      event.x >= this.buttonStart &&
+      event.x < this.buttonStart + EDIT_HERE.length
+    ) {
+      this.reclaim?.();
+    }
+    return {handled: true};
   }
 }
 

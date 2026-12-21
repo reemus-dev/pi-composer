@@ -17,7 +17,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
-import {type Action, Border} from "./border.js";
+import {type Action, Border, ExternalEditRow} from "./border.js";
 import {Completion, coordinates} from "./completion.js";
 import {Cycling} from "./cycling.js";
 import {type Draft, numbered, plain, type Snapshot} from "./draft.js";
@@ -89,7 +89,7 @@ export class Composer extends CustomEditor {
 
   private alert = "";
 
-  private liveEdit?: {label: string};
+  private liveEdit?: ExternalEditRow;
   private readonly submitHandler = new SubmitHandler();
   private readonly external = new AsyncLocalStorage<{
     original: Snapshot;
@@ -445,20 +445,12 @@ export class Composer extends CustomEditor {
     }
 
     if (this.liveEdit) {
-      const theme = this.ctx.ui.theme;
-      return [
-        this.border.render(
-          width,
-          0,
-          undefined,
-          theme,
-          this.borderColor,
-          false,
-          this.icons,
-        ),
-        theme.fg("muted", truncateToWidth(this.liveEdit.label, width)),
-        this.renderBottomBorder(width, 0),
-      ];
+      return this.liveEdit.render(
+        width,
+        this.ctx.ui.theme,
+        this.border,
+        this.icons,
+      );
     }
 
     if (this.panel instanceof Review) {
@@ -562,7 +554,8 @@ export class Composer extends CustomEditor {
       this.dismissHover();
     }
 
-    if (this.liveEdit || this.busy === "ignoreInput") return {handled: true};
+    if (this.liveEdit) return this.liveEdit.handleMouse(event);
+    if (this.busy === "ignoreInput") return {handled: true};
     if (event.type === "press" || event.type === "click") {
       this.editingKeys.cancelJump();
       this.suppressConfirmUntil = undefined;
@@ -748,14 +741,17 @@ export class Composer extends CustomEditor {
 
   // ─── Live external editing ───
 
-  beginExternalEdit(label: string) {
+  beginExternalEdit(label: string, reclaim?: () => void) {
     if (this.closed || this.liveEdit || this.panel) return;
     if (this.busy || this.collecting || this.outgoing) return;
 
     this.stopCycling();
     this.menu.cancel();
     this.resetHints();
-    const edit = {label: clean(label).replaceAll("\n", " ")};
+    const edit = new ExternalEditRow(
+      clean(label).replaceAll("\n", " "),
+      reclaim,
+    );
     this.liveEdit = edit;
     this.tui.requestRender();
 
