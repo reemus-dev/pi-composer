@@ -196,15 +196,10 @@ function user(entry: unknown, parent?: unknown) {
   return {id, time, images: images.length, draft: draft ?? saved};
 }
 
-function prompt(
-  session: Session,
-  id: string,
-  message: {draft: Draft; time: number; images: number},
-  load: Prompt["load"],
-): Prompt {
+function promptKey(session: Session, id: string, draft: Draft) {
   // Include chip position and saved pixels, not generated paths or labels.
   // Unresolved attachments have no reliable identity across messages.
-  const parts = message.draft.map((part) => {
+  const parts = draft.map((part) => {
     if (typeof part === "string") return part;
     if (part.type === "image") {
       return [part.mimeType, hash("sha256", part.data)];
@@ -212,8 +207,17 @@ function prompt(
     return [session.id, id];
   });
 
+  return hash("sha256", JSON.stringify([session.cwd, parts]));
+}
+
+function prompt(
+  session: Session,
+  id: string,
+  message: {draft: Draft; time: number; images: number},
+  load: Prompt["load"],
+): Prompt {
   return {
-    key: hash("sha256", JSON.stringify([session.cwd, parts])),
+    key: promptKey(session, id, message.draft),
     text: plain(message.draft),
     time: message.time,
     project: session.project,
@@ -499,7 +503,7 @@ type Recent = {
   draft: Draft;
   prompt: Prompt;
   command: boolean;
-  submitted: string;
+  echoes: string[];
 };
 
 export class History {
@@ -543,11 +547,17 @@ export class History {
       ready(draft),
     );
 
+    // Each send uses fresh paths. Keep just the text keys with the retained draft.
     const duplicate = this.recent.findIndex(
       (entry) => entry.prompt.key === item.key,
     );
-    if (duplicate >= 0) this.recent.splice(duplicate, 1);
-    this.recent.unshift({draft, prompt: item, command, submitted});
+    const previous =
+      duplicate < 0 ? undefined : this.recent.splice(duplicate, 1)[0];
+    const echoes = previous?.echoes ?? [];
+    if (!command && item.images && submitted.startsWith("/")) {
+      echoes.push(promptKey(session, "", [submitted]));
+    }
+    this.recent.unshift({draft, prompt: item, command, echoes});
     if (this.recent.length > 20) this.recent.pop();
   }
 
@@ -588,34 +598,28 @@ export class History {
     return entry && this.live(entry);
   }
 
-  branch() {
-    // Pi can record a path-only invocation alongside the draft kept by addToHistory.
-    // Skip its first exact echo, not a later literal submission of the same text.
-    const echoes = new Set(
-      this.recent.flatMap(({prompt: item, submitted, command}) =>
-        item.images && !command ? [submitted] : [],
-      ),
+  private cyclingPrompts(scope: "branch" | "directory", items: Prompt[]) {
+    const recent = this.recent.filter(
+      (entry) => scope === "branch" || !entry.command,
     );
+    // Match oldest first so later literal submissions of the same text survive.
+    const echoes = new Set(recent.flatMap((entry) => entry.echoes));
+    const others = items.filter((item) => !echoes.delete(item.key));
+    return [...recent.map((entry) => entry.prompt), ...others.toReversed()];
+  }
+
+  branch() {
     const branch = this.ctx.sessionManager
       .getBranch()
-      .flatMap((entry) => this.live(entry) ?? [])
-      .filter((item) => item.images > 0 || !echoes.delete(item.text))
-      .toReversed();
+      .flatMap((entry) => this.live(entry) ?? []);
 
-    const recent = this.recent.map((entry) => entry.prompt);
-    return newest(new Map(), [...recent, ...branch]).toSorted(
+    return newest(new Map(), this.cyclingPrompts("branch", branch)).toSorted(
       (a, b) => b.time - a.time,
     );
   }
 
   async *list(scope: Scope, signal: AbortSignal): AsyncIterable<Prompt[]> {
     if (signal.aborted) return;
-
-    if (scope === "directory") {
-      yield this.recent.flatMap((entry) =>
-        entry.command ? [] : [entry.prompt],
-      );
-    }
 
     const all = scope === "all";
     const manager = this.ctx.sessionManager;
@@ -631,13 +635,16 @@ export class History {
     const queued = this.submissions
       .queued()
       .map((item) => prompt(session, "", item, ready(item.draft)));
-    if (queued.length > 0) yield queued;
-
     const live = manager
       .getEntries()
-      .toReversed()
       .flatMap((entry) => this.live(entry, root) ?? []);
-    if (live.length > 0) yield live;
+
+    if (scope === "directory") {
+      yield this.cyclingPrompts(scope, [...live, ...queued]);
+    } else {
+      if (queued.length > 0) yield queued;
+      if (live.length > 0) yield live.toReversed();
+    }
     if (signal.aborted) return;
 
     const projects = new Map([[this.ctx.cwd, root]]);

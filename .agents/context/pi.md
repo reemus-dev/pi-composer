@@ -236,9 +236,11 @@ and
   earlier branches. Deduplicate the editable prompts, not Pi's rendered labels.
   Keep exact entry lookup for `/tree`. Pi calls `addToHistory` synchronously for
   submitted input and also replays it while building the transcript. Recall the
-  original draft from the submit callback, never a generated receipt. For inline
-  paths, skip the first exact copy of the submitted invocation in arrow history
-  while the original draft is still in memory. See
+  original draft from the submit callback, never a generated receipt. Each
+  inline-path submission gets fresh filenames. While the draft remains in recent
+  history, both `↑` and `Alt+Shift+↑` skip one exact text match per send in the
+  current session, including queued input for directory cycling. Keep later
+  literal copies and saved messages in other sessions. See
   `interactive-mode.js:2882–2920,3407,3894–3924,4157–4160` and
   `pi-tui/dist/components/editor.js:312–369` and
   `pi-coding-agent/dist/core/session-manager.js:1103–1112,1143–1149`.

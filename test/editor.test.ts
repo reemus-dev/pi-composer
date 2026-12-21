@@ -42,6 +42,7 @@ const Keys = module.KeybindingsManager;
 // What a terminal sends for each key.
 const ENTER = "\r";
 const UP = "\u001B[A";
+const ALT_SHIFT_UP = "\u001B[1;4A";
 const ALT_S = "\u001Bs";
 /** Character 45 (-) with modifier 5 (Ctrl), in the Kitty keyboard protocol. */
 const CTRL_MINUS = "\u001B[45;5u";
@@ -105,9 +106,10 @@ await test("recall includes failed prompts and commands, but not text Pi replays
   editor.close();
 });
 
-await test("Up recalls the original chip, but a saved slash invocation alone stays text", async (t) => {
+await test("both history shortcuts recall a repeated slash draft once, while queued and after delivery", async (t) => {
   await using dir = await mkdtempDisposable(join(tmpdir(), "editor-"));
-  const session = SessionManager.inMemory(dir.path);
+  const session = SessionManager.create(dir.path, join(dir.path, "sessions"));
+  session.appendMessage({role: "user", content: "earlier", timestamp: 1});
   const createEditor = await editorFactory(dir.path, session);
   const editor = createEditor();
   let sent = "";
@@ -115,26 +117,58 @@ await test("Up recalls the original chip, but a saved slash invocation alone sta
     sent = text;
     editor.addToHistory(text);
   };
+
   const draft = [
     "/unknown ",
     {type: "image", mimeType: "image/png", data: "YWJj"},
   ] as const;
-  const edit = editor.beginExternalEdit("Editing");
-  assert.ok(edit);
-  assert.equal(await edit.submit({draft, cursor: 0}, false, () => true), null);
-  assert.match(sent, /^\/unknown .+\.png$/u);
-  t.after(() => unlink(sent.slice("/unknown ".length)));
 
-  // Pi records an unrecognized command as a user message after submission.
-  editor.recorded(sent, 0);
-  session.appendMessage({
-    role: "user",
-    content: sent,
-    timestamp: Date.now() + 1,
-  });
-  editor.handleInput(UP);
-  await setImmediate();
-  assert.deepEqual(editor.handoff().current.draft, draft);
+  async function send() {
+    const edit = editor.beginExternalEdit("Editing");
+    assert.ok(edit);
+    assert.equal(
+      await edit.submit({draft, cursor: 0}, false, () => true),
+      null,
+    );
+    assert.match(sent, /^\/unknown .+\.png$/u);
+    const path = sent.slice("/unknown ".length);
+    t.after(() => unlink(path));
+    await editor.submissions.remember({
+      type: "input",
+      source: "interactive",
+      streamingBehavior: "steer",
+      text: sent,
+    });
+  }
+
+  function record() {
+    editor.recorded(sent, 0);
+    session.appendMessage({
+      role: "user",
+      content: sent,
+      timestamp: Date.now() + 1,
+    });
+  }
+
+  async function checkCycle(key: string) {
+    editor.setText("");
+    for (const expected of [draft, ["earlier"]]) {
+      const changed = Promise.withResolvers<string>();
+      editor.onChange = changed.resolve;
+      editor.handleInput(key);
+      await changed.promise;
+      assert.deepEqual(editor.handoff().current.draft, expected);
+    }
+  }
+
+  await send();
+  record();
+  await send();
+  await checkCycle(UP);
+  await checkCycle(ALT_SHIFT_UP);
+  record();
+  await checkCycle(UP);
+  await checkCycle(ALT_SHIFT_UP);
   editor.close();
 
   const reopened = createEditor();
