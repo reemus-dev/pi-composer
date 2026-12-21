@@ -1,3 +1,4 @@
+import {AsyncLocalStorage} from "node:async_hooks";
 import {isDeepStrictEqual} from "node:util";
 import {
   type Chip,
@@ -122,10 +123,26 @@ export async function reviewDraft(draft: Draft, cwd: string) {
   );
 }
 
-// Pi types both callbacks as void, but its streaming submit and follow-up
-// handlers return the promise that queues the message. Observe rejections too.
-export async function invokeSubmit(action: () => unknown) {
-  await action();
+// Pi clears these commands after awaiting them. Composer already cleared
+// the input at dispatch. A later clear could erase the next returned draft.
+export class SubmitHandler {
+  private readonly delayedClear = new AsyncLocalStorage<boolean>();
+
+  clearingCommand() {
+    return this.delayedClear.getStore() === true;
+  }
+
+  // Pi types the handlers as void. Preserve their actual promises and let
+  // synchronous failures reach the caller before it acknowledges dispatch.
+  invoke(action: () => void | Promise<void>, command?: string) {
+    if (
+      command &&
+      /^\/(?:copy$|share$|(?:export|import)(?: |$))/u.test(command)
+    ) {
+      return this.delayedClear.run(true, () => Promise.resolve(action()));
+    }
+    return Promise.resolve(action());
+  }
 }
 
 // ─── Live external editing ───

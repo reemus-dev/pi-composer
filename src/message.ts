@@ -278,6 +278,44 @@ const BUILTINS = new Set(
   reload quit debug arminsayshi radius dementedelves`.split(/\s+/u),
 );
 
+/** Plain input can go straight to Pi. Only images need async preparation. */
+export function submissionText(draft: Draft) {
+  let images = false;
+  for (const {part, number} of numbered(draft)) {
+    if (typeof part === "string") continue;
+    if (part.type === "missing") {
+      throw new Error(
+        `Remove or replace missing image ${number} before sending.`,
+      );
+    }
+    if (part.type === "image") images = true;
+  }
+  return images ? undefined : plain(draft, "expanded").trim();
+}
+
+// Pi awaits command execution, but a prompt's promise confirms queueing.
+// Follow-up bypasses the interactive built-ins while Pi is working.
+export function runsCommand(
+  text: string,
+  follow: boolean,
+  commands: ExtensionAPI["getCommands"],
+) {
+  if (!follow && text.startsWith("!")) return text !== "!" && text !== "!!";
+  if (!text.startsWith("/")) return false;
+  const [name, args] = text.slice(1).split(" ", 2);
+  if (!name) return false;
+  // Pi 1.10 reserves /radius but disables its interactive handler.
+  if (!follow && name !== "radius" && BUILTINS.has(name)) {
+    return (
+      args === undefined ||
+      /^(model|thinking|export|import|bug|name|login|compact)$/u.test(name)
+    );
+  }
+  return commands().some(
+    (entry) => entry.source === "extension" && entry.name === name,
+  );
+}
+
 function imageCommand(
   text: string,
   name: string,

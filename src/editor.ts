@@ -27,7 +27,7 @@ import {ICONS, type Icons} from "./icons.js";
 import {composerShortcut, EditingKeys, enter} from "./keys.js";
 import {Layout} from "./layout.js";
 import {clipboard, pastedText, PasteError} from "./media.js";
-import {Submissions} from "./message.js";
+import {runsCommand, Submissions, submissionText} from "./message.js";
 import {Picker} from "./picker.js";
 import {preview} from "./preview.js";
 import {Review} from "./review.js";
@@ -36,10 +36,10 @@ import {clean} from "./text.js";
 import {
   type Choices,
   externalEdit,
-  invokeSubmit,
   liveEdit,
   pasteText,
   reviewDraft,
+  SubmitHandler,
 } from "./transfer.js";
 
 // Terminals wrap pasted text in these markers.
@@ -90,6 +90,7 @@ export class Composer extends CustomEditor {
   private alert = "";
 
   private liveEdit?: {label: string};
+  private readonly submitHandler = new SubmitHandler();
   private readonly external = new AsyncLocalStorage<{
     original: Snapshot;
     edit: Awaited<ReturnType<typeof externalEdit>>;
@@ -210,6 +211,7 @@ export class Composer extends CustomEditor {
   }
 
   override setText(text: string) {
+    if (!text && this.submitHandler.clearingCommand()) return;
     const external = this.external.getStore();
     if (external) {
       this.external.exit(() =>
@@ -787,14 +789,6 @@ export class Composer extends CustomEditor {
 
   private submitDraft(draft: Draft, follow: boolean, ready?: () => boolean) {
     const original = this.editing.current;
-    const missing = numbered(draft).find(
-      ({part}) => typeof part !== "string" && part.type === "missing",
-    );
-    if (missing) {
-      throw new Error(
-        `Remove or replace missing image ${missing.number} before sending.`,
-      );
-    }
 
     // Check before registering an image receipt or clearing the native draft.
     const dispatch = (
@@ -817,13 +811,20 @@ export class Composer extends CustomEditor {
       }
 
       const send = (text: string) => {
+        const command = ready && runsCommand(text, !!handler, this.commands);
         this.liveEdit = undefined;
         this.change(() => this.editing.reset());
         this.outgoing = {text, draft, follow: !!handler};
         try {
-          const queued = invokeSubmit(handler ?? submit.bind(this, text));
-          if (ready) return queued;
-          void queued.catch((error: unknown) => this.report(error));
+          const queued = this.submitHandler.invoke(
+            handler ?? submit.bind(this, text),
+            command && !handler ? text : undefined,
+          );
+          if (ready && !command) return queued;
+          void queued.catch((error: unknown) => {
+            if (command) this.ctx.ui.notify(String(error), "error");
+            else this.report(error);
+          });
         } finally {
           this.outgoing = undefined;
         }
@@ -832,10 +833,8 @@ export class Composer extends CustomEditor {
       return this.submissions.submit(message, !this.ctx.isIdle(), send);
     };
 
-    if (
-      draft.every((part) => typeof part === "string" || part.type !== "image")
-    ) {
-      const text = plain(draft, "expanded").trim();
+    const text = submissionText(draft);
+    if (text !== undefined) {
       if (!text && !ready) return;
       if (!text) throw new Error("Message is empty.");
       return dispatch(text);
@@ -1170,6 +1169,7 @@ export class Composer extends CustomEditor {
     }
 
     if (this.keys.matches(data, "app.exit") && !this.getText()) {
+      if (this.liveEdit) return true;
       const exit = this.onCtrlD ?? this.actionHandlers.get("app.exit");
       exit?.();
       return true;
