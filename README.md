@@ -1,3 +1,5 @@
+![Pi Composer editing a prompt with two dashboard screenshots, an image preview and a collapsed 42-line paste](https://raw.githubusercontent.com/reemus-dev/pi-composer/main/assets/composer.png)
+
 # Pi Composer
 
 **A better way to write, edit and reuse prompts in [Pi](https://pi.dev).**
@@ -23,8 +25,6 @@ Try it for one session:
 ```sh
 pi -e npm:pi-composer
 ```
-
-![Pi Composer editing a prompt with two dashboard screenshots, an image preview and a collapsed 42-line paste](https://raw.githubusercontent.com/reemus-dev/pi-composer/main/assets/composer.png)
 
 ## Install
 
