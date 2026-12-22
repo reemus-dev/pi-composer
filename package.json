@@ -1,8 +1,7 @@
 {
   "name": "pi-composer",
-  "version": "0.0.0",
-  "private": true,
-  "description": "A custom input editor for Pi",
+  "version": "0.1.0",
+  "description": "A better way to write, edit and reuse prompts in Pi. Preview images, stash drafts, search past prompts and recover queued messages.",
   "keywords": [
     "pi-package"
   ],
@@ -14,7 +13,8 @@
     "url": "git+https://github.com/reemus-dev/pi-composer.git"
   },
   "files": [
-    "src"
+    "src",
+    "CHANGELOG.md"
   ],
   "type": "module",
   "devDependencies": {
@@ -31,10 +31,14 @@
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"
   },
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "allowScripts": {
     "protobufjs": false
   },
   "pi": {
+    "image": "https://raw.githubusercontent.com/reemus-dev/pi-composer/main/assets/composer.png",
     "extensions": [
       "./src/index.ts"
     ]
