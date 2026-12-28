@@ -74,8 +74,8 @@ export class Composer extends CustomEditor {
   /** First visible draft row. */
   private first = 0;
   /**
-   * Layout last scrolled by a drag. The view stays put instead of following the
-   * cursor until the layout changes or the next key or edit clears this.
+   * A drag or wheel scroll suspends cursor tracking until the next key, edit or
+   * reflow.
    */
   private scrolled?: Layout;
   /** Row where the autocomplete list starts, below its divider. */
@@ -465,8 +465,6 @@ export class Composer extends CustomEditor {
 
     const layout = this.geometry();
     const {cursor, selected} = this.editing.current;
-    const {row} = layout.position(cursor);
-
     const max = Math.max(5, Math.floor(this.tui.terminal.rows * 0.3));
     this.visible = Math.min(max, layout.height);
     this.first = Math.max(
@@ -476,6 +474,7 @@ export class Composer extends CustomEditor {
 
     // Keep the next click on the row the user saw, even after clearing the selection.
     if (this.scrolled !== layout) {
+      const {row} = layout.position(cursor);
       this.first = Math.max(row - this.visible + 1, Math.min(this.first, row));
     }
 
@@ -563,10 +562,10 @@ export class Composer extends CustomEditor {
 
     if (this.panel instanceof Review) return this.panel.handleMouse(event);
 
-    const y = event.y - this.top;
-    const selection = this.selection.handleMouse(event);
-    if (selection) return selection;
+    const result = this.selection.handleMouse(event);
+    if (result) return result;
 
+    const y = event.y - this.top;
     if (this.panel) {
       if (y < 0 || this.editing.current.draft.length === 0) {
         return this.panel.handleMouse(event);
@@ -624,6 +623,7 @@ export class Composer extends CustomEditor {
     }
 
     this.change(() => this.editing.move(cursor));
+    this.selection.firstClick = layout.cell(row, column);
   }
 
   private button(action: Action) {

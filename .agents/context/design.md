@@ -27,7 +27,13 @@ Here is the failing run: [≡ +42 lines]
   labels and a clear cursor.
 - **Click to edit:** Keep the view steady when clicking the cursor's current
   screen row. Center a different row near an edge with hidden text as far as the
-  draft allows. Arrow keys scroll only as needed to keep the cursor visible.
+  draft allows. Double- and triple-clicks select the word or line under the
+  first click, even if the view moves. Arrow keys scroll only as needed to keep
+  the cursor visible.
+- **Wheel:** Scroll the draft under the pointer without moving the cursor or
+  changing the selection. Keep the event that reaches an edge. Let Pi scroll the
+  transcript when no draft rows remain in that direction. Resume following the
+  cursor on typing or keyboard movement.
 - **Drag selection:** Add no prompt prefix, padding or side borders to draft
   rows. Keep the user's indentation. Handle buttons on click, never on a drag.
   Hold a vertical drag at either edge to scroll the draft or History preview.

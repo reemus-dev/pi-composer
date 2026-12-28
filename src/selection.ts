@@ -19,6 +19,16 @@ export type Surface = {
   copyTarget?: {row: number; left: number; right: number};
 };
 
+function scroll(view: Surface, delta: number) {
+  const last = view.layout.height - view.height;
+  const first = Math.max(0, Math.min(view.first + delta, last));
+  if (first === view.first) return false;
+
+  view.first = first;
+  view.scroll(first);
+  return true;
+}
+
 /**
  * Expands a click to a word or line. Pi reports click counts on captured
  * surfaces, but can't select their source.
@@ -42,6 +52,11 @@ function expand(layout: Layout, cell: Range, clicks: number): Range {
 }
 
 export class Selection {
+  /**
+   * Pi counts clicks at one screen position, but the first can recenter the
+   * draft.
+   */
+  firstClick?: Range;
   private drag?: {
     surface: Surface;
     anchor?: {x: number; y: number; row: number; cell: Range};
@@ -54,6 +69,11 @@ export class Selection {
   constructor(private readonly tui: TUI) {}
 
   clear() {
+    this.firstClick = undefined;
+    this.clearDrag();
+  }
+
+  private clearDrag() {
     if (!this.drag) return;
     clearTimeout(this.timer);
     this.drag = undefined;
@@ -61,6 +81,7 @@ export class Selection {
   }
 
   update(draft: Surface, preview?: Surface) {
+    if (draft.layout !== this.draft?.layout) this.firstClick = undefined;
     this.draft = draft;
     this.preview = preview;
     if (!this.drag) return;
@@ -97,7 +118,7 @@ export class Selection {
     const {type, x, y} = event;
     const copy = this.preview?.copyTarget;
     if (copy && y === copy.row && x >= copy.left && x < copy.right) return;
-    this.clear();
+    this.clearDrag();
 
     const surface = this.draft && y >= this.draft.y ? this.draft : this.preview;
     if (
@@ -115,7 +136,8 @@ export class Selection {
     const cell = surface.layout.cell(row, x - surface.x);
 
     if (type === "click") {
-      const range = expand(surface.layout, cell, clicks);
+      const target = surface === this.draft ? (this.firstClick ?? cell) : cell;
+      const range = expand(surface.layout, target, clicks);
       if (range.end > range.start) {
         this.drag = {surface, range};
         this.autoCopy();
@@ -129,7 +151,17 @@ export class Selection {
 
   handleMouse(event: TuiMouseEvent) {
     const {type, x, y} = event;
+    if (type === "wheel") {
+      this.firstClick = undefined;
+      const view = this.draft;
+      if (!view || y < view.y || y >= view.y + view.height) return;
+      // Let Pi scroll the transcript only if the draft was already at the edge.
+      if (scroll(view, event.wheelDelta ?? 0)) return {handled: true};
+      return;
+    }
+
     const clicks = event.clickCount ?? 1;
+    if (type === "click" && clicks === 1) this.firstClick = undefined;
     if (type === "press" || (type === "click" && clicks > 1)) {
       return this.begin(event, clicks);
     }
@@ -143,7 +175,7 @@ export class Selection {
       if (drag.range) {
         this.autoCopy();
       } else {
-        this.clear();
+        this.clearDrag();
       }
     }
     return {handled: true, render: true};
@@ -167,8 +199,7 @@ export class Selection {
     }
 
     if (phase === "scroll" && direction) {
-      view.first += direction;
-      view.scroll(view.first);
+      scroll(view, direction);
       this.tui.requestRender();
     }
 

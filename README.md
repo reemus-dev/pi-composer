@@ -96,6 +96,8 @@ when hidden in the conversation.
   appends to a nonempty draft. Restore before quitting Pi or switching sessions.
 - **Long pastes** collapse above 10 lines or 1,000 characters. Paste the same
   text again as your next action to expand it in place. Pi gets the full text.
+- **Scroll a long draft** in fullscreen Pi without moving the cursor. Keep
+  scrolling past either end to scroll the conversation.
 - **Edit externally** with `Ctrl+G`. Images appear as Markdown links. Return to
   Pi to review new image paths without sending.
 - **Undo** restores a draft cleared with `Ctrl+C`, reverses an external edit or
