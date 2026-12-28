@@ -4,162 +4,263 @@
 
 **Write, edit and reuse [Pi](https://pi.dev) prompts, screenshots included.**
 
-Composer replaces Pi’s input editor and keeps its shortcuts, autocomplete and
-theme.
+Pull last week’s dashboard screenshot from a previous session. Paste today’s
+version beside it. Add 42 lines of customer feedback without losing sight of the
+question you’re writing.
 
-- **[Attach images](#attach-images).** Preview a pasted screenshot instead of
-  seeing just a file path. Copy text and images together.
-- **[Edit a draft](#edit-a-draft).** Expand a long paste or stash your draft
-  while you ask a quick question.
-- **[Search history](#search-history).** Reuse a prompt and its images from
-  another session or project.
-- **[Recover a message](#recover-a-message).** Bring back a cleared draft, a
-  failed send or a queued message.
+Composer is a Pi extension that replaces the input editor while keeping your
+shortcuts, autocomplete and theme.
+
+[Install](#install) · [Features](#features) · [Images](#attach-images) ·
+[History](#search-history) · [Recovery](#recover-a-message) ·
+[Shortcuts](#shortcuts-and-commands) · [Icon style](#icon-style) ·
+[Privacy](#what-composer-sends-and-saves)
+
+> [!TIP]
+> Composer focuses on the prompt you’re writing. For the conversation above it,
+> pair Composer with
+> [Pi Presentable](https://github.com/reemus-dev/pi-presentable). Fold tool
+> calls, inspect diffs and jump between replies.
 
 ## Install
 
-- **Requirements:** Pi and Node.js 22.19.0 or later. Tested with Pi 1.10.0 and
-  1.11.0.
-- **Compatibility:** Changes to Pi’s internals can break Composer. Other
-  extensions that replace the editor or handle images can conflict with it.
-- **Privacy:** When you send a prompt with an image, the model also gets its
-  [local file path](#what-composer-sends-and-saves).
+**Requirements**
 
-Try Composer for one session without adding it to Pi’s settings:
+- **Pi:** Tested with 1.10.0 and 1.11.0. Changes to Pi’s internals can break
+  Composer. Other editor or image attachment extensions can conflict with it.
+- **Node.js:** 22.19.0 or later.
+- **Terminal:** Mouse controls require fullscreen Pi (the default). Without
+  inline graphics, you still get image captions and can send attachments.
 
-```sh
-pi -e npm:pi-composer
-```
+**Privacy:** When you send an image with a prompt, the model also gets its
+[local file path](#what-composer-sends-and-saves).
 
-Copy a screenshot and press `Ctrl+V`, or paste the relative path to a local PNG.
-When a numbered label appears, press `←` to preview the image without sending
-it. Terminals without image support show just the caption.
-
-To load Composer every time you start Pi, run:
+Install with:
 
 ```sh
 pi install npm:pi-composer
 ```
 
-To uninstall, run `pi remove npm:pi-composer`.
+Try without installing:
 
-Buttons appear above your draft as actions become available. Click them in
-fullscreen Pi (the default) or use
-[shortcuts and commands](#shortcuts-and-commands).
+```sh
+pi -e npm:pi-composer
+```
+
+## Features
+
+- **Edit long prompts with the mouse.**
+  - Click anywhere in your draft to place the cursor.
+  - Use the wheel to scroll your draft without moving the cursor.
+  - Keep scrolling at either end to scroll the conversation.
+  - Double-click to select a word or triple-click to select a whole line.
+  - Drag to the top or bottom edge to select beyond what’s on screen.
+
+- **See the screenshots you’re writing about.**
+  - Paste a screenshot or drop several images into a prompt.
+  - Preview each image without moving the line you’re editing.
+  - Refer to the same image several times and send it once.
+  - Send the version you attached, even if the file has changed.
+  - [Choose which images to attach](#review-attachments) from a pasted log.
+
+- **Ask a quick question without losing your draft.**
+  - Click **Stash** (`▽`) to set a half-written prompt aside.
+  - **Restore** (`△`) brings back your text, images and cursor position.
+  - If you’ve started another draft, Restore appends the stash below it.
+  - Undo the append to get both drafts back.
+  - The stash survives `/reload` but clears when you switch sessions or quit.
+
+- **Reuse prompts across sessions and projects.**
+  - [Search your history](#search-history) without disturbing your draft.
+  - Find prompts from before you installed Composer.
+  - Reuse a paragraph, a single screenshot or the whole prompt.
+  - Recall a skill or template command as you typed it, before expansion.
+
+- **Copy text and images together.**
+  - Drag across your draft or a History preview without moving the cursor.
+  - Keep indentation and real line breaks, even when text wraps.
+  - Copy the full text behind a collapsed paste.
+  - [Paste into another local session](#copy-and-paste) with images in place.
+
+- **Keep long pastes out of the way.**
+  - Pastes over 10 lines or 1,000 characters collapse to one label.
+  - Paste the same text again as your next action to expand it in place.
+  - Pi gets the full text once either way.
+
+- **Work in your own editor.**
+  - Press `Ctrl+G` to open the draft with long pastes expanded.
+  - Move, duplicate or remove images by editing their Markdown links.
+  - Review new image paths when you return to Pi, without sending.
+  - Undo the entire edit in one step.
+
+- **[Recover a message](#recover-a-message) with its attachments.**
+  - Undo an accidental `Ctrl+C` to restore a cleared draft.
+  - Bring back a recent failed send even after sending another prompt.
+  - Take queued messages back for editing while Pi keeps working.
 
 ## Attach images
 
-Paste a screenshot with `Ctrl+V` (`Alt+V` also works on Windows and WSL). Pi’s
-built-in editor inserts a file path. Composer attaches the image and shows a
-label such as `[▧ 1]`.
+Paste a screenshot with `Ctrl+V` (`Alt+V` also works on Windows and WSL).
+Composer shows a numbered label like `[▧ 1]` in place of a file path. Click the
+label or move onto it with the arrow keys to preview the image. `Backspace` or
+`Delete` removes that reference.
 
-Click the label or move onto it with the arrow keys to preview the image. If you
-see only a caption, the image is still attached. Press `Backspace` or `Delete`
-on the label to remove it.
+### Local files
 
-### Attach local files
+Drop images or paste just their paths to attach them automatically. One Undo
+restores the paths. Composer recognizes PNG, JPEG, WebP, GIF and BMP.
 
-Composer recognizes PNG, JPEG, WebP, GIF and BMP. On Windows, paste relative
-paths such as `shots/before.png`. Drive-letter paths stay as text.
+- **Batch limits:** Up to six distinct image paths and 50 MiB total. Larger
+  batches stay as text for review.
+- **macOS:** You can also copy files in Finder and press `Ctrl+V` in Pi.
+- **Windows:** Paste relative paths like `shots/before.png`. Drive-letter paths
+  stay as text.
 
-| What you do                                                       | What happens                   |
-| ----------------------------------------------------------------- | ------------------------------ |
-| Drop files or paste just their paths                              | Composer attaches the images.  |
-| Include more than six distinct image paths or exceed 50 MiB total | The whole batch stays as text. |
-| Type a path or paste it in a sentence                             | The path stays as text.        |
+### Review attachments
 
-On macOS, you can also copy image files in Finder and press `Ctrl+V` in Pi.
-After Composer converts file paths to attachments, one
-[Undo](#shortcuts-and-commands) restores the paths.
+Paths you type or paste in a sentence stay as text. Click **Review attachments**
+(`◫`) or use a [custom shortcut](#customize-shortcuts) to find local images
+throughout the draft, including inside collapsed pastes.
 
-### Choose which files to attach
-
-To attach images from paths that stayed as text, click **Review attachments**
-(`◫`) or use a [custom shortcut](#customize-shortcuts). Composer checks the
-whole draft, including collapsed pastes.
-
-1. Use `↑` and `↓` to preview files. All matching paths start checked.
+1. Preview files with `↑` and `↓`. All matches start checked.
 2. Press `Space` or click a path to toggle it everywhere it appears.
 3. Press `Enter` to attach the checked files (up to 50 MiB total) without
-   sending. Unchecked paths stay as text. Press `Esc` twice instead to keep all
-   paths as text.
+   sending. Press `Esc` twice to keep all paths as text.
 
-### Copy text and images together
+### Copy and paste
 
-In fullscreen Pi, drag across your draft or a History preview. If copy-on-select
-is off, press `Ctrl+X` or `Ctrl+C`. With a selection, `Ctrl+C` copies instead of
-clearing the draft.
+In fullscreen Pi, drag across your draft or a History preview. To copy just one
+image, drag across its label. For a longer selection, hold the pointer at the
+top or bottom edge to scroll.
 
-Composer expands long pastes and puts a path to a temporary copy of each image
-on the clipboard. Paste into another Composer session on the same machine to
-restore the images, even inside a sentence. Other apps get the paths as text.
+If copy-on-select is off, press `Ctrl+X` or `Ctrl+C`. With a selection, `Ctrl+C`
+copies instead of clearing your draft.
 
-## Edit a draft
-
-- **Stash a draft.** Click **Stash** (`▽`) or use a
-  [custom shortcut](#customize-shortcuts) to set aside your text, images and
-  cursor position. **Restore** (`△`) picks up where you left off or appends the
-  stash below a new draft. One Undo brings back both the previous draft and the
-  stash. The stash survives `/reload` but disappears when you switch sessions or
-  quit Pi.
-- **Expand a long paste.** Composer collapses pastes over 10 lines or 1,000
-  characters. Paste the same text again as your next action to expand it in
-  place without inserting a second copy. Pi gets the full text either way.
-- **Use your own editor.** Press `Ctrl+G` to open Pi’s configured editor with
-  long pastes expanded and images as Markdown links. Move a link to move the
-  image, or delete it to remove the attachment. Return to Pi to review any new
-  image paths without sending the draft. One Undo reverses the entire edit.
-- **Select text in fullscreen Pi.** Click to place the cursor, double-click a
-  word, triple-click a line or drag to select.
-- **Scroll a long draft** (unreleased). In fullscreen Pi, the mouse wheel
-  scrolls the draft under the pointer without moving the cursor. Keep scrolling
-  at either end to scroll the conversation.
+Use your terminal’s paste shortcut in any Composer session on the same machine.
+Composer restores the images even in the middle of a sentence. Other apps get
+text with paths to temporary copies of the images.
 
 ## Search history
 
-Click **History** (`◔`) or use a [custom shortcut](#customize-shortcuts) to
-search without losing your draft. From an empty editor, you can also run
-`/composer-history`.
+Click **History** (`◔`) or use a [custom shortcut](#customize-shortcuts) while
+writing. From an empty editor, you can also run `/composer-history`.
 
-Type to filter your prompts across sessions and branches, including those from
-before you installed Composer. **Project** searches the current Git checkout,
-including subdirectories but excluding other worktrees. Outside Git, it searches
-only the current directory. Press `Tab` to search **All** projects.
+Type to search your prompts across sessions and branches. **Project** covers the
+current Git checkout, including subdirectories but excluding other worktrees.
+Outside Git, it covers just the current directory.
 
-| In History      | Action                                                                       |
-| --------------- | ---------------------------------------------------------------------------- |
-| `↑` / `↓`       | Preview a prompt and its images                                              |
-| `PgUp` / `PgDn` | Scroll the preview                                                           |
-| `Enter`         | Load the prompt or append it as a new paragraph to your draft                |
-| `Ctrl+R`        | Replace your draft                                                           |
-| `Ctrl+X`        | Copy the selection or the whole prompt with its images and keep History open |
-| `Esc`           | Return to your draft and cursor unchanged                                    |
+| In History      | Action                                                                    |
+| --------------- | ------------------------------------------------------------------------- |
+| `Tab`           | Search **All** projects or return to **Project** with the same query      |
+| `↑` / `↓`       | Preview a prompt and its images                                           |
+| `PgUp` / `PgDn` | Scroll the preview                                                        |
+| `Enter`         | Load the prompt or append it as a new paragraph to your draft             |
+| `Ctrl+R`        | Replace your draft                                                        |
+| `Ctrl+X`        | Copy the selection or whole prompt, including images, and stay in History |
+| `Esc`           | Return to your draft and cursor unchanged                                 |
 
-Loading, appending or replacing brings the prompt and its saved images into the
-editor without sending. One Undo restores your previous draft.
+History restores the images Pi saved, even if you’ve overwritten the files.
+Loading, appending and replacing never send the prompt. One Undo restores your
+previous draft.
+
+To reuse just one screenshot, [copy its label](#copy-and-paste) in the preview,
+press `Esc` and paste it where you want it.
 
 ## Recover a message
 
-| Action                                                   | Default shortcut                      |
-| -------------------------------------------------------- | ------------------------------------- |
-| Restore a draft cleared with `Ctrl+C`                    | [Undo](#shortcuts-and-commands) once  |
-| Recall a recent failed send or a prompt from this branch | `↑` at the start of the draft         |
-| Browse this directory’s prompts across sessions          | `Alt+Shift+↑/↓` anywhere in the draft |
-| Retrieve the queue while Pi keeps working                | `Alt+↑` (`Alt+Q` on Windows and WSL)  |
-| Interrupt Pi and retrieve the queue                      | `Esc` while Pi is responding          |
+| Action                                                 | Button or default shortcut            |
+| ------------------------------------------------------ | ------------------------------------- |
+| Restore a draft cleared with `Ctrl+C`                  | [Undo](#shortcuts-and-commands) once  |
+| Recall a recent failed send or a prompt on this branch | `↑` at the start of the draft         |
+| Browse this directory’s prompts across sessions        | `Alt+Shift+↑/↓` anywhere in the draft |
+| Search this checkout or all projects                   | [History](#search-history) (`◔`)      |
+| Retrieve queued messages while Pi keeps working        | `Alt+↑` (`Alt+Q` on Windows and WSL)  |
+| Interrupt Pi and retrieve queued messages              | `Esc` while Pi is responding          |
 
-**While browsing**, press `↓` past the newest prompt to return to your draft. In
-directory history, `Alt+Shift+↓` also works. Editing a result ends browsing.
+**Browsing with the arrow keys?** Press `↓` past the newest prompt to return to
+your original draft. In directory history, `Alt+Shift+↓` also works. Editing a
+result ends browsing.
 
-**Retrieving the queue empties it.** Pi puts steering messages first, then
-follow-ups, then your draft. Undo only affects edits you make after retrieval.
-It can’t put messages back in the queue. Check the conversation before
-resending. Pi may already be working on a message you retrieved.
+**Retrieving the queue empties it.** Pi combines steering messages, follow-ups
+and your draft in that order. Undo only affects edits you make after retrieval.
+It can’t requeue messages. Check the conversation before resending because Pi
+may already be working on one of them.
 
-**Missing an image?** History, `/tree` and `/fork` can restore images Pi saved
-even if the original files are gone. A path alone stays text. If you see
+**Missing an image?** History, `/tree` and `/fork` can restore images Pi saved,
+even if the files are gone. A path alone stays text. If you see
 `[missing image 1]`, you can’t send until you remove or replace it. Select the
 label, press `Backspace` or `Delete` and reattach the image if needed.
+
+## Shortcuts and commands
+
+Buttons appear above your draft as actions become available. Click them in
+fullscreen Pi or [assign shortcuts](#customize-shortcuts). The table uses
+Unicode icons. The screenshot shows [Nerd Font icons](#icon-style).
+
+| Action                     | Default shortcut or command                    |
+| -------------------------- | ---------------------------------------------- |
+| `↩` Undo                   | `Ctrl+-` (`Ctrl+Z` on Windows, `Alt+Z` on WSL) |
+| `↪` Redo                   | `Alt+R`                                        |
+| `▽` / `△` Stash or restore | No default                                     |
+| `◫` Review attachments     | No default                                     |
+| `◔` Search history         | `/composer-history` in an empty editor         |
+| Change icon style          | `/composer-settings`                           |
+
+On macOS, use Option for `Alt`. If `Option+R` types `®`, configure your terminal
+to send Alt or Meta, or rebind Redo.
+
+### Customize shortcuts
+
+Add bindings to `~/.pi/agent/keybindings.json`, then run `/reload`. This example
+assigns shortcuts to the three actions without default keys:
+
+```json
+{
+  "composer.history": "alt+h",
+  "composer.review": "alt+j",
+  "composer.stash": "alt+s"
+}
+```
+
+Use an array for multiple keys or `[]` to disable a Composer shortcut. Pi and
+other extensions take priority if they already use a key.
+
+<details>
+<summary><strong>Show all Composer keybindings</strong> — defaults and Pi’s Undo key</summary>
+
+| Binding                   | Default          |
+| ------------------------- | ---------------- |
+| `composer.history`        | None             |
+| `composer.review`         | None             |
+| `composer.stash`          | None             |
+| `composer.undo`           | None             |
+| `composer.redo`           | `alt+r`          |
+| `composer.previousPrompt` | `alt+shift+up`   |
+| `composer.nextPrompt`     | `alt+shift+down` |
+
+`composer.undo` adds a shortcut alongside Pi’s `tui.editor.undo`. Setting
+`composer.undo` to `[]` leaves Pi’s Undo key in place.
+
+</details>
+
+## Icon style
+
+Run `/composer-settings` to switch between Unicode and Nerd Font icons globally
+or for one project. Changes save immediately. Press `R` to reset the selected
+scope.
+
+Composer uses the first valid setting it finds:
+
+1. `PI_COMPOSER_ICONS_STYLE` (`unicode` or `nerd`)
+2. Project: `.pi/pi-composer.json`
+3. Global: `~/.pi/agent/pi-composer.json`
+4. Unicode by default
+
+Both files use the same format: `{"icons.style": "nerd"}`.
+
+> [!TIP]
+> Set `PI_NERD_FONTS=1` to use Nerd Font icons by default. An explicit icon
+> setting takes precedence.
 
 ## What Composer sends and saves
 
@@ -175,9 +276,9 @@ conversation.
 Simple templates have just one argument slot (`$@` or `$ARGUMENTS`) and don’t
 invoke another template or skill.
 
-**Image files.** Composer captures the image when you attach it. For prompts, it
-uses the original path if the file still matches. If the file changed or
-disappeared, or you pasted a screenshot, Composer uses a private temporary copy.
+**Image files.** Composer captures each image when you attach it. For prompts,
+it uses the original path if the file still matches. If the file changes or
+disappears, or you paste a screenshot, Composer uses a private temporary copy.
 
 Copies live in `pi-composer/images/` under your system temp directory, or in
 `/tmp/pi-composer-<uid>/images/` on Unix with a shared temp directory. They can
@@ -188,61 +289,3 @@ links to it, but doesn’t remove images Pi saved in your sessions.
 log. It reads session headers across projects to find your checkout. It records
 skill and template commands in those sessions so you can recall what you typed
 instead of the expanded text.
-
-## Shortcuts and commands
-
-This guide uses Unicode icons. The screenshot shows
-[Nerd Font icons](#icon-style).
-
-| Action                            | Default shortcut                               | Binding                   |
-| --------------------------------- | ---------------------------------------------- | ------------------------- |
-| `↩` Undo                          | `Ctrl+-` (`Ctrl+Z` on Windows, `Alt+Z` on WSL) | `tui.editor.undo`         |
-| `↪` Redo                          | `Alt+R`                                        | `composer.redo`           |
-| `▽` / `△` Stash or restore        | None                                           | `composer.stash`          |
-| `◫` Review attachments            | None                                           | `composer.review`         |
-| `◔` Search history                | None                                           | `composer.history`        |
-| Previous prompt in this directory | `Alt+Shift+↑`                                  | `composer.previousPrompt` |
-| Next prompt in this directory     | `Alt+Shift+↓`                                  | `composer.nextPrompt`     |
-
-- `/composer-history` opens [History](#search-history) from an empty editor.
-- `/composer-settings` changes the [icon style](#icon-style).
-
-On macOS, use Option for `Alt`. If `Option+R` types `®`, set your terminal to
-send Alt or Meta, or rebind Redo.
-
-## Customize shortcuts
-
-Add bindings to `~/.pi/agent/keybindings.json`, then run `/reload`. This example
-assigns shortcuts to the three actions without defaults:
-
-```json
-{
-  "composer.history": "alt+h",
-  "composer.review": "alt+j",
-  "composer.stash": "alt+s"
-}
-```
-
-Use an array for multiple keys or `[]` to disable a Composer shortcut. To add
-another Undo key without changing Pi’s `tui.editor.undo`, bind `composer.undo`.
-Pi and other extensions take priority if they already use a key.
-
-## Icon style
-
-Run `/composer-settings` to switch between Unicode and Nerd Font icons globally
-or for one project. Changes save immediately. Press `R` to reset the selected
-scope.
-
-Composer uses the first setting it finds:
-
-1. `PI_COMPOSER_ICONS_STYLE` (`unicode` or `nerd`)
-2. Project: `.pi/pi-composer.json`
-3. Global: `~/.pi/agent/pi-composer.json`
-4. Nerd Font if `PI_NERD_FONTS=1`, otherwise Unicode
-
-Both files use a single top-level key: `{"icons.style": "nerd"}`.
-
-## Related
-
-For easier reading and navigation in Pi conversations, try
-[Pi Presentable](https://github.com/reemus-dev/pi-presentable).

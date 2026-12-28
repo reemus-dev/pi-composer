@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.0] - 2026-12-29
+
+- Scroll long drafts with the mouse wheel in fullscreen Pi without moving the
+  cursor or changing your selection. Keep scrolling at either end to scroll the
+  conversation.
+- Double- and triple-clicks now select the word or line you first clicked, even
+  if the editor recenters the draft after that click.
+- Find mouse controls, shortcuts and recovery options in the reorganized README.
+
 ## [0.1.0] - 2026-12-22
 
 First public release of Pi Composer, a replacement for Pi’s prompt editor.

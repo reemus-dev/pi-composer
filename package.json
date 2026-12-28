@@ -1,6 +1,6 @@
 {
   "name": "pi-composer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A better way to write, edit and reuse prompts in Pi. Preview images, stash drafts, search past prompts and recover queued messages.",
   "keywords": [
     "pi-package"
