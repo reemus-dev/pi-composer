@@ -2,13 +2,16 @@ import {AsyncLocalStorage} from "node:async_hooks";
 import {isDeepStrictEqual} from "node:util";
 import {
   type Chip,
+  collapsedPaste,
   type Draft,
+  expandPastes,
   join,
-  longPaste,
   numbered,
   type Part,
+  type Paste,
   type Picture,
   plain,
+  size,
   type Snapshot,
 } from "./draft.js";
 import {imagePath, snapshotPath} from "./image-storage.js";
@@ -85,42 +88,40 @@ function references(
 export type Choices = ReturnType<typeof choices>;
 
 export async function reviewDraft(draft: Draft, cwd: string) {
-  const blocks: {part: Part; text: string; paths: Candidate[]}[] = [];
-  for (const part of draft) {
-    let text = "";
-    if (typeof part === "string") text = part;
-    else if (part.type === "paste") text = part.text;
-    const paths = text.includes(".") ? await candidates(text, cwd) : [];
-    blocks.push({part, text, paths});
+  const paths = new Map<string, Candidate[]>();
+  for (const part of expandPastes(draft)) {
+    if (typeof part === "string" && part.includes(".") && !paths.has(part)) {
+      paths.set(part, await candidates(part, cwd));
+    }
   }
 
-  return choices(
-    blocks.flatMap((block) => block.paths),
-    (selected) => {
-      const parts: Part[] = [];
-      for (const {part, text, paths} of blocks) {
-        const spans = references(paths, selected);
-        if (spans.length === 0) {
-          parts.push(part);
-          continue;
-        }
-
-        // Keep long fragments on either side of an attachment collapsed.
-        for (const piece of substitute(text, spans)) {
-          if (
-            typeof part !== "string" &&
-            typeof piece === "string" &&
-            longPaste(piece)
-          ) {
-            parts.push({type: "paste", text: piece});
-          } else {
-            parts.push(piece);
-          }
-        }
+  return choices([...paths.values()].flat(), (selected) => {
+    const parts: Part[] = [];
+    for (const part of draft) {
+      let changed = false;
+      const edited = expandPastes([part]).flatMap<Part>((piece) => {
+        if (typeof piece !== "string") return piece;
+        const spans = references(paths.get(piece) ?? [], selected);
+        if (spans.length === 0) return piece;
+        changed = true;
+        return substitute(piece, spans);
+      });
+      if (!changed) {
+        parts.push(part);
+        continue;
       }
-      return join(parts);
-    },
-  );
+
+      // Keep long fragments on either side of an attachment collapsed.
+      for (const piece of edited) {
+        parts.push(
+          typeof part !== "string" && typeof piece === "string"
+            ? (collapsedPaste(piece) ?? piece)
+            : piece,
+        );
+      }
+    }
+    return join(parts);
+  });
 }
 
 // Pi clears these commands after awaiting them. Composer already cleared
@@ -160,9 +161,26 @@ export function liveEdit(
   },
 ) {
   const {valid} = editor;
-  const original: Snapshot = selected
-    ? {draft, cursor, selected}
-    : {draft, cursor};
+  // Live editors accept text-only paste chips. Expose mixed pastes as their
+  // editable parts, counting their expanded width before the cursor.
+  let offset = 0;
+  let position = cursor;
+  let selection = selected;
+  const parts = draft.flatMap<Part>((part) => {
+    const start = offset;
+    offset += typeof part === "string" ? part.length : 1;
+    if (typeof part === "string" || part.type !== "paste" || !part.content) {
+      return part;
+    }
+    if (start < cursor) position += size(part.content) - 1;
+    if (start === cursor) selection = false;
+    return part.content;
+  });
+  const original: Snapshot = {
+    draft: join(parts),
+    cursor: position,
+    ...(selection ? {selected: true} : {}),
+  };
   let submitting = false;
 
   return {
@@ -174,7 +192,7 @@ export function liveEdit(
         return false;
       }
       editor.finish(
-        snapshot && !isDeepStrictEqual(snapshot.draft, draft)
+        snapshot && !isDeepStrictEqual(snapshot.draft, original.draft)
           ? snapshot
           : undefined,
       );
@@ -199,19 +217,22 @@ export function liveEdit(
 
 // ─── External editor ───
 
-function unchangedPastes(draft: Draft, before: string, after: string) {
+function unchangedPastes(
+  pastes: Map<Paste, string>,
+  before: string,
+  after: string,
+) {
   const spans: Span[] = [];
-  for (const part of draft) {
-    if (typeof part === "string" || part.type !== "paste") continue;
-    const start = after.indexOf(part.text);
+  for (const [part, text] of pastes) {
+    const start = after.indexOf(text);
     if (
       start < 0 ||
-      start !== after.lastIndexOf(part.text) ||
-      before.indexOf(part.text) !== before.lastIndexOf(part.text)
+      start !== after.lastIndexOf(text) ||
+      before.indexOf(text) !== before.lastIndexOf(text)
     ) {
       continue;
     }
-    spans.push({start, end: start + part.text.length, part});
+    spans.push({start, end: start + text.length, part});
   }
   return spans;
 }
@@ -280,14 +301,9 @@ export async function externalEdit(draft: Draft) {
   const refs: References = new Map();
   const literal = plain(draft, "expanded");
   const labels = new Map<string, string>();
-  let text = "";
-
-  for (const {part, number, text: label} of numbered(draft)) {
-    if (typeof part === "string") {
-      text += part;
-    } else if (part.type === "paste") {
-      text += part.text;
-    } else {
+  const markdown = new Map<Chip, string>();
+  for (const {part, number, text: label} of numbered(expandPastes(draft))) {
+    if (typeof part !== "string") {
       const key = `${number}:${part.type === "image" ? (part.path ?? "") : ""}`;
       let ref = labels.get(key);
       if (!ref) {
@@ -306,8 +322,20 @@ export async function externalEdit(draft: Draft) {
         ref = `${name}(<${path}>)`;
         labels.set(key, ref);
       }
-      text += ref;
+      markdown.set(part, ref);
     }
+  }
+
+  const pastes = new Map<Paste, string>();
+  let text = "";
+  for (const part of draft) {
+    const block = expandPastes([part])
+      .map((piece) => (typeof piece === "string" ? piece : markdown.get(piece)))
+      .join("");
+    if (typeof part !== "string" && part.type === "paste") {
+      pastes.set(part, block);
+    }
+    text += block;
   }
 
   return {
@@ -316,7 +344,7 @@ export async function externalEdit(draft: Draft) {
     async read(result: string, cwd: string) {
       if (text === result) return;
       const {text: value, fixed, changed} = links(safeText(result), refs);
-      fixed.push(...unchangedPastes(draft, text, value));
+      fixed.unshift(...unchangedPastes(pastes, text, value));
 
       const original = value.indexOf(text);
       const addedPath = ({start, end}: {start: number; end: number}) => {

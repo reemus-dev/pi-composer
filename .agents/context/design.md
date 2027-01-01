@@ -113,9 +113,17 @@ in the draft.
 
 ### Long pastes
 
-Collapse a paste if it exceeds **10 lines** or **1,000 characters**. Show the
-line count (`[≡ +42 lines]`) or, for 10 lines or fewer, the character count
-(`[≡ +1250 chars]`). Only the next action matters, not how much time passes.
+Collapse text over **10 lines** or **1,000 characters**. Show the line count
+(`[≡ +42 lines]`) when over the line limit, otherwise the character count
+(`[≡ +1250 chars]`).
+
+For text with images copied from Composer, allow **20 lines** so short lists of
+captioned images stay visible. Count the text without the temporary paths. Show
+the number of distinct images (`[≡ +42 lines · 3 images]`). Keep image-only
+pastes and missing images visible. Number images throughout the draft in reading
+order, including those inside collapsed pastes.
+
+Only the next action matters, not how much time passes.
 
 ```text
 Paste A, then B    [≡ +42 lines] [≡ +18 lines]
@@ -126,7 +134,9 @@ Next action ─┬─ Paste identical B ─▶ Expand B in place, no second copy
 
 - **After expansion:** Leave A collapsed and put the cursor at the end of B.
 - **After moving the cursor or editing:** Pasting B again inserts a new copy.
-- **Submit:** Include each paste's full text once, expanded or not.
+- **Expand, copy or submit:** Use the same text and captured images in place,
+  even if the clipboard files have disappeared. Expanding changes only what the
+  editor shows.
 
 ## Attach images · Recognition, previews and missing images
 

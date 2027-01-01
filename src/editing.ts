@@ -1,7 +1,8 @@
 import {
+  collapsedPaste,
   type Draft,
   join,
-  longPaste,
+  type Paste,
   plain,
   replace,
   size,
@@ -22,8 +23,12 @@ export function append(current: Draft, extra: Draft) {
   return current.length > 0 ? join(current, ["\n\n"], extra) : extra;
 }
 
-function isImage(part: Draft[number] | undefined) {
-  return typeof part !== "string" && part?.type === "image";
+function imageAt(draft: Draft, edge: 0 | -1) {
+  const part = draft.at(edge);
+  if (part === undefined || typeof part === "string") return false;
+  if (part.type !== "paste") return part.type === "image";
+  const piece = part.content?.at(edge);
+  return typeof piece === "object";
 }
 
 function wordBoundary(text: string, backwards: boolean) {
@@ -56,7 +61,7 @@ export class Editing {
   private last?: Change;
   private yankIndex = 0;
   /** Long paste that pasting again expands. */
-  private repeat?: string;
+  private repeat?: Paste;
 
   get cleared() {
     const previous = this.browsingFrom ?? this.undoStates.at(-1);
@@ -76,8 +81,8 @@ export class Editing {
     return !this.browsingFrom && this.redoStates.length > 0;
   }
 
-  get canExpand() {
-    return this.repeat !== undefined;
+  get expandablePaste() {
+    return this.repeat;
   }
 
   dismiss() {
@@ -283,20 +288,25 @@ export class Editing {
 
       const left = slice(draft, 0, cursor);
       const right = slice(draft, cursor);
-      const before = isImage(left.at(-1)) && isImage(images[0]) ? [" "] : [];
-      const after = isImage(right[0]) && isImage(images.at(-1)) ? [" "] : [];
+      const before = imageAt(left, -1) && imageAt(images, 0) ? [" "] : [];
+      const after = imageAt(right, 0) && imageAt(images, -1) ? [" "] : [];
 
       this.apply({
         draft: join(left, before, images, after, right),
         cursor: cursor + before.length + size(images),
       });
-    } else if (this.repeat === text) {
-      this.apply(replace(draft, cursor - 1, cursor, [text]));
-    } else if (longPaste(text)) {
-      this.insert([{type: "paste", text}]);
-      this.repeat = text;
+      const first = images[0];
+      if (typeof first !== "string" && first?.type === "paste") {
+        this.repeat = first;
+      }
+    } else if (this.repeat?.text === text) {
+      this.apply(
+        replace(draft, cursor - 1, cursor, this.repeat.content ?? [text]),
+      );
     } else if (text) {
-      this.insert([text]);
+      const paste = collapsedPaste(text);
+      this.insert([paste ?? text]);
+      this.repeat = paste;
     }
   }
 }

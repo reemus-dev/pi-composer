@@ -7,10 +7,15 @@ export type Picture = {
   readonly path?: string;
 };
 
-export type Chip =
-  | Picture
-  | {readonly type: "missing"}
-  | {readonly type: "paste"; readonly text: string};
+export type Paste = {
+  readonly type: "paste";
+  /** Match a repeat against the original clipboard text. */
+  readonly text: string;
+  /** Captured at paste time. Never resolve the paths in `text` again. */
+  readonly content?: readonly (string | Picture)[];
+};
+
+export type Chip = Picture | {readonly type: "missing"} | Paste;
 
 export type Part = string | Chip;
 export type Draft = readonly Part[];
@@ -80,8 +85,45 @@ export function replace(
   };
 }
 
-export function longPaste(text: string) {
-  return text.length > 1000 || text.split("\n").length > 10;
+function pasteSize({text, content}: Paste) {
+  const prose = content
+    ? content.filter((part) => typeof part === "string").join("")
+    : text;
+  const lines = prose.split("\n").length;
+  const showLines = lines > (content ? 20 : 10);
+  return {
+    collapse:
+      (showLines || prose.length > 1000) && (!content || prose.trim() !== ""),
+    showLines,
+    count: showLines ? `${lines} lines` : `${prose.length} chars`,
+  };
+}
+
+export function collapsedPaste(
+  text: string,
+  content?: Draft,
+): Paste | undefined {
+  if (
+    content &&
+    !content.every(
+      (part): part is string | Picture =>
+        typeof part === "string" || part.type === "image",
+    )
+  ) {
+    return;
+  }
+  const paste: Paste = content
+    ? {type: "paste", text, content}
+    : {type: "paste", text};
+  return pasteSize(paste).collapse ? paste : undefined;
+}
+
+export function expandPastes(draft: Draft) {
+  return draft.flatMap<Exclude<Part, Paste>>((part) =>
+    typeof part !== "string" && part.type === "paste"
+      ? (part.content ?? part.text)
+      : part,
+  );
 }
 
 /**
@@ -94,6 +136,12 @@ export function numbered(draft: Draft, icons = ICONS.unicode) {
   let paste = 0;
   let offset = 0;
 
+  function imageNumber(picture: Picture) {
+    const number = images.get(picture.data) ?? next++;
+    images.set(picture.data, number);
+    return number;
+  }
+
   return draft.map((part) => {
     const start = offset;
     offset += typeof part === "string" ? part.length : 1;
@@ -101,11 +149,19 @@ export function numbered(draft: Draft, icons = ICONS.unicode) {
     if (typeof part === "string") return {part, start, text: part, number: 0};
 
     if (part.type === "paste") {
-      const lines = part.text.split("\n").length;
-      const count = lines > 10 ? `${lines} lines` : `${part.text.length} chars`;
+      const {count, showLines} = pasteSize(part);
+      let summary = count;
+      if (part.content) {
+        const ids = new Set<number>();
+        for (const piece of part.content) {
+          if (typeof piece !== "string") ids.add(imageNumber(piece));
+        }
+        summary += ` · ${ids.size} ${ids.size === 1 ? "image" : "images"}`;
+      }
       const number = ++paste;
-      const text = `[paste #${number} ${lines > 10 ? "+" : ""}${count}]`;
-      return {part, start, text, number, label: `[${icons.paste} +${count}]`};
+      const text = `[paste #${number} ${showLines ? "+" : ""}${summary}]`;
+      const label = `[${icons.paste} +${summary}]`;
+      return {part, start, text, number, label};
     }
 
     if (part.type === "missing") {
@@ -113,8 +169,7 @@ export function numbered(draft: Draft, icons = ICONS.unicode) {
       return {part, start, text: `[missing image ${number}]`, number};
     }
 
-    const number = images.get(part.data) ?? next++;
-    images.set(part.data, number);
+    const number = imageNumber(part);
     return {
       part,
       start,
@@ -127,11 +182,7 @@ export function numbered(draft: Draft, icons = ICONS.unicode) {
 
 /** Returns the draft as text, with collapsed pastes as labels or in full. */
 export function plain(draft: Draft, pastes: "labels" | "expanded" = "labels") {
-  return numbered(draft)
-    .map(({part, text}) =>
-      pastes === "expanded" && typeof part !== "string" && part.type === "paste"
-        ? part.text
-        : text,
-    )
+  return numbered(pastes === "expanded" ? expandPastes(draft) : draft)
+    .map(({text}) => text)
     .join("");
 }

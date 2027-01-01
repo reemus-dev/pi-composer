@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   type Draft,
+  expandPastes,
   join as joinDraft,
   type Part,
   type Picture,
@@ -74,11 +75,9 @@ export function saveInvocation(
 
   const parts: string[] = [];
   let run = "";
-  for (const part of draft) {
+  for (const part of expandPastes(draft)) {
     if (typeof part === "string") {
       run += part;
-    } else if (part.type === "paste") {
-      run += part.text;
     } else {
       parts.push(run);
       run = "";
@@ -527,9 +526,7 @@ export class History {
       project: basename(this.ctx.cwd),
     };
 
-    const parts = draft.map((part) =>
-      typeof part !== "string" && part.type === "paste" ? part.text : part,
-    );
+    const parts = joinDraft(expandPastes(draft));
     const images = new Set(
       parts.flatMap((part) =>
         typeof part !== "string" && part.type === "image" ? [part.data] : [],
@@ -540,7 +537,7 @@ export class History {
       session,
       "",
       {
-        draft: joinDraft(parts),
+        draft: parts,
         time: Date.now(),
         images: images.size,
       },

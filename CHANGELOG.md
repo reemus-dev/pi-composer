@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0] - 2027-01-01
+
+- Long pastes with text and images copied from Composer now collapse to one
+  label, such as `[≡ +42 lines · 3 images]`. Short lists of captioned images
+  stay visible.
+- Paste again right away to expand the text with each image beside its caption.
+  Send either way and Pi gets the same text and images, even if the temporary
+  files have disappeared.
+
 ## [0.2.0] - 2026-12-29
 
 - Scroll long drafts with the mouse wheel in fullscreen Pi without moving the

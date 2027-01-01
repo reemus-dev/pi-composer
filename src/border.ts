@@ -33,7 +33,7 @@ function hint(editing: Editing, hover?: Action) {
     case "review":
       return "Review attachments";
     case undefined:
-      return editing.canExpand ? "paste again to expand" : "";
+      return editing.expandablePaste ? "paste again to expand" : "";
   }
 }
 

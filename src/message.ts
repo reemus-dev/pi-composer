@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   type Draft,
+  expandPastes,
   join,
   numbered,
   type Part,
@@ -241,7 +242,7 @@ const BUILTINS = new Set(
 /** Plain input can go straight to Pi. Only images need async preparation. */
 export function submissionText(draft: Draft) {
   let images = false;
-  for (const {part, number} of numbered(draft)) {
+  for (const {part, number} of numbered(expandPastes(draft))) {
     if (typeof part === "string") continue;
     if (part.type === "missing") {
       throw new Error(
@@ -276,20 +277,12 @@ export function runsCommand(
   );
 }
 
-function expandPastes(draft: Draft) {
-  return join(
-    draft.map((part) =>
-      typeof part !== "string" && part.type === "paste" ? part.text : part,
-    ),
-  );
-}
-
 /**
  * Returns the prompt for image blocks, or undefined to let Pi handle inline
  * paths.
  */
 async function richPrompt(draft: Draft, commands: ExtensionAPI["getCommands"]) {
-  const [first, ...rest] = expandPastes(draft);
+  const [first, ...rest] = draft;
   if (typeof first !== "string") return draft;
   const text = first.trimStart();
   if (text.startsWith("!")) {
@@ -507,7 +500,7 @@ export class Submissions {
   }
 
   async prepare(draft: Draft): Promise<Prepared> {
-    const prompt = await richPrompt(draft, this.commands);
+    const prompt = await richPrompt(join(expandPastes(draft)), this.commands);
     if (!prompt) {
       return {
         text: (await inlinePaths(draft, "command")).trim(),
@@ -547,7 +540,7 @@ export class Submissions {
     // Even a restored compaction batch can refer to earlier contents at any source path.
     for (const other of this.pending.values()) {
       if (
-        other.draft.some(
+        expandPastes(other.draft).some(
           (p) =>
             typeof p !== "string" &&
             p.type === "image" &&
@@ -586,7 +579,7 @@ export class Submissions {
     return [...this.pending.values()].flatMap((item) => {
       if (!inQueue(item) && !(item.mode === "waiting" && item.held)) return [];
       const {draft, time, images} = item;
-      return [{draft: expandPastes(draft), time, images: images.length}];
+      return [{draft: join(expandPastes(draft)), time, images: images.length}];
     });
   }
 

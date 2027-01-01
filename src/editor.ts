@@ -26,7 +26,7 @@ import {History} from "./history.js";
 import {ICONS, type Icons} from "./icons.js";
 import {composerShortcut, EditingKeys, enter} from "./keys.js";
 import {Layout} from "./layout.js";
-import {clipboard, pastedText, PasteError} from "./media.js";
+import {hasImagePath, PasteError, readPaste} from "./media.js";
 import {runsCommand, Submissions, submissionText} from "./message.js";
 import {Picker} from "./picker.js";
 import {preview} from "./preview.js";
@@ -401,12 +401,7 @@ export class Composer extends CustomEditor {
         draft,
         width: this.width,
         layout: new Layout(draft, this.width, this.icons),
-        hasPaths: draft.some((part) => {
-          if (typeof part !== "string" && part.type !== "paste") return false;
-          return /\.(?:png|jpe?g|webp|gif|bmp)\b/iu.test(
-            typeof part === "string" ? part : part.text,
-          );
-        }),
+        hasPaths: hasImagePath(draft),
       };
     }
 
@@ -556,6 +551,7 @@ export class Composer extends CustomEditor {
     if (this.liveEdit) return this.liveEdit.handleMouse(event);
     if (this.busy === "ignoreInput") return {handled: true};
     if (event.type === "press" || event.type === "click") {
+      if (!this.busy) this.editing.dismiss();
       this.editingKeys.cancelJump();
       this.suppressConfirmUntil = undefined;
     }
@@ -675,6 +671,7 @@ export class Composer extends CustomEditor {
   }
 
   private openPanel(panel: Picker | Review) {
+    this.editing.dismiss();
     this.menu.cancel();
     this.stopCycling();
     this.resetHints();
@@ -748,6 +745,7 @@ export class Composer extends CustomEditor {
     this.stopCycling();
     this.menu.cancel();
     this.resetHints();
+    this.editing.dismiss();
     const edit = new ExternalEditRow(
       clean(label).replaceAll("\n", " "),
       reclaim,
@@ -946,13 +944,13 @@ export class Composer extends CustomEditor {
     }
 
     this.serialize(async () => {
-      const cwd = this.ctx.cwd;
       let result;
       try {
-        result =
-          text === undefined
-            ? await clipboard(cwd)
-            : await pastedText(text, cwd);
+        result = await readPaste(
+          text,
+          this.ctx.cwd,
+          this.editing.expandablePaste,
+        );
       } catch (error) {
         if (
           error instanceof PasteError &&

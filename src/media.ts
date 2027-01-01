@@ -10,9 +10,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {getNativeClipboard, type NativeClipboard} from "@earendil-works/pi-tui";
 import {
+  collapsedPaste,
   type Draft,
+  expandPastes,
   join as joinDraft,
   type Part,
+  type Paste,
   type Picture,
 } from "./draft.js";
 import {
@@ -23,6 +26,7 @@ import {
   SNAPSHOT,
   snapshotPath,
 } from "./image-storage.js";
+import {clean} from "./text.js";
 
 export {MAX_IMAGE_BYTES};
 
@@ -110,6 +114,13 @@ async function inspect(path: string, info: Stats) {
 }
 
 // ─── Paths in prose ───
+
+export function hasImagePath(draft: Draft) {
+  return expandPastes(draft).some(
+    (part) =>
+      typeof part === "string" && /\.(?:png|jpe?g|webp|gif|bmp)\b/iu.test(part),
+  );
+}
 
 function remoteToken(text: string, end: number) {
   const token =
@@ -472,9 +483,8 @@ export async function inlinePaths(
     (picture) => picture.data,
   );
   const pieces = await Promise.all(
-    draft.map(async (part) => {
+    expandPastes(draft).map(async (part) => {
       if (typeof part === "string") return part;
-      if (part.type === "paste") return part.text;
       if (part.type === "missing") {
         throw new Error("Cannot copy a missing image.");
       }
@@ -516,10 +526,9 @@ export async function pastedText(text: string, cwd: string) {
   }
 
   if (start) {
-    return {
-      text: missing ? text : "",
-      draft: joinDraft(parts, [text.slice(start)]),
-    };
+    const draft = joinDraft(parts, [text.slice(start)]);
+    const paste = collapsedPaste(text, draft);
+    return {text: missing ? text : "", draft: paste ? [paste] : draft};
   }
 
   return {text, draft: await pastedPaths(text, cwd)};
@@ -601,11 +610,25 @@ function unavailable(): never {
   );
 }
 
-export async function clipboard(
+export async function readPaste(
+  text: string | undefined,
   cwd: string,
-): Promise<{text: string; draft?: Draft} | undefined> {
+  repeat: Paste | undefined,
+) {
+  const input = text ?? (await clipboard());
+  if (typeof input !== "string") return input;
+  const value = text ?? clean(input);
+  // Only captured copies can skip file checks. A plain paste may be a batch
+  // of paths that still exceeds the attachment limit.
+  if (repeat?.content && value === repeat.text) {
+    return {text: value, draft: undefined};
+  }
+  return pastedText(value, cwd);
+}
+
+async function clipboard() {
   try {
-    return await readClipboard(cwd);
+    return await readClipboard();
   } catch (cause) {
     if (cause instanceof PasteError) throw cause;
     throw new PasteError(
@@ -616,7 +639,7 @@ export async function clipboard(
   }
 }
 
-async function readClipboard(cwd: string) {
+async function readClipboard() {
   await copying;
   const native = (await waylandClipboard()) ?? getNativeClipboard();
 
@@ -647,5 +670,5 @@ async function readClipboard(cwd: string) {
   }
   if (text === undefined) unavailable();
 
-  if (text) return pastedText(text, cwd);
+  if (text) return text;
 }

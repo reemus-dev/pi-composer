@@ -83,9 +83,11 @@ pi -e npm:pi-composer
   - [Paste into another local session](#copy-and-paste) with images in place.
 
 - **Keep long pastes out of the way.**
-  - Pastes over 10 lines or 1,000 characters collapse to one label.
-  - Paste the same text again as your next action to expand it in place.
-  - Pi gets the full text once either way.
+  - Text over 10 lines or 1,000 characters collapses to one label.
+  - With [images copied from Composer](#copy-and-paste), the line limit rises
+    to 20. The label includes the image count: `[≡ +42 lines · 3 images]`.
+  - Paste again as your next action to expand it in place.
+  - Pi gets the same text and images either way.
 
 - **Work in your own editor.**
   - Press `Ctrl+G` to open the draft with long pastes expanded.
